@@ -1,0 +1,49 @@
+{
+  "name": "dsh-cpa-web-search",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Replaces DSH web_search with CPA alpha search or DeepSeek official search, routed by provider and model, with no fallback.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HanEightTurtle/dsh-cpa-web-search.git"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "node --check lib.js && node --check index.js && node --check defaults.js && node --check state.js && node --check server.js && node --check client.js && node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "dsh-plugin-plain-session-id": ">=0.3.3",
+    "react": ">=18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "dsh-plugin-plain-session-id": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "license": "MIT",
+  "icon": "./assets/icon-180.png"
+}

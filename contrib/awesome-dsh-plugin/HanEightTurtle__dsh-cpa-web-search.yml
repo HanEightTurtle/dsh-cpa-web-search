@@ -1,0 +1,7 @@
+url: https://github.com/HanEightTurtle/dsh-cpa-web-search
+name: HanEightTurtle/dsh-cpa-web-search
+category: tools
+description:
+  en: 'Replaces DSH web_search with one of two CPA backends, routed by provider and model: gpt-* models use CPA alpha search and deepseek-* models use DeepSeek official search, with no fallback and web_fetch left to the official tool.'
+  zh: '按 provider 与模型路由，用 CPA 的 alpha search 或 DeepSeek 官方搜索替换 DSH 官方 web_search；不接管 web_fetch，已接管请求失败时不回退官方工具。'
+icon: https://raw.githubusercontent.com/HanEightTurtle/dsh-cpa-web-search/main/assets/icon-180.png

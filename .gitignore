@@ -1,0 +1,19 @@
+node_modules/
+*.tgz
+*.log
+.DS_Store
+AGENTS.md
+
+# Credentials and local state must never be committed.
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+.credentials.yaml
+state.json
+
+# Test and tooling output.
+coverage/

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "CPA web search",
+    "description": "按 provider 与模型路由，用 CPA 的 alpha search 或 DeepSeek 官方搜索替换官方 web_search；默认关闭，未接管的模型继续使用官方工具。启用接管前需要另行安装 dsh-plugin-plain-session-id 配套插件。"
+  }
+}

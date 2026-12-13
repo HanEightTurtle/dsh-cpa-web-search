@@ -1,0 +1,49 @@
+# Enabling the takeover requires dsh-plugin-plain-session-id >=0.3.3 installed
+# and enabled (the alpha backend uses it for the provider-facing session id).
+# It is an optional peer, so installing this bundle does not install it; the
+# settings page shows the install hint and refuses to enable until it exists.
+#
+# Alpha identity headers default to the Codex parameter snapshot bundled with
+# official CPA (`codex-tui` User-Agent and Originator), so a DSH alpha search
+# presents itself like the Codex CLI. Override them on the plugin page or with a
+# `headers` block below. They apply to the alpha backend only. Do not add
+# Authorization, Host, Content-Length, x-api-key, or other transport headers.
+#
+# Routing is automatic by model id: gpt-* uses alpha search and deepseek-* uses
+# DeepSeek official search; every model that matches no rule keeps the official
+# web_search. Only web_search is replaced: web_fetch always stays on the
+# official DSH implementation. Add an optional `overrides` map here to seed
+# manual provider/model exceptions; after that the plugin page owns them in
+# state.json.
+#
+# This plugin talks to CPA, so DSH first-party providers are excluded: they keep
+# their own search and never appear on the plugin page. Remove an id from this
+# list only if that provider really should route through CPA.
+#
+# No `baseURL` here: the endpoint is read from the routed provider's own profile
+# (the same `providers.<id>.baseURL` DSH's web settings write for `llm-pi-ai`).
+# Set `baseURL` only to override that lookup for one composition.
+- insert:
+    - id: cpa-web-search
+      name: dsh-cpa-web-search
+      config:
+        apiKeyEnv: "CPA_API_KEY"
+        enabled: false
+        excludeProviders:
+          - deepseek-official
+          - deepseek-account
+        shareSeededRoot: true
+        shareForkLineage: true
+        maxResults: 15
+        maxQueries: 5
+        summaryMaxChars: 800
+        includeAnswer: false
+        answerMaxChars: 4000
+        maxOutputTokens: 10000
+        responseLength: "short"
+        alphaTimeoutMs: 60000
+        messagesTimeoutMs: 90000
+        messagesMaxTokens: 8192
+        messagesMaxUses: 5
+        messagesUserAgent: "dsh-cpa-web-search/0.1.0"
+        messagesAnthropicVersion: "2023-06-01"
