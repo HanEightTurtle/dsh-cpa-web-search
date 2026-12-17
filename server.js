@@ -279,8 +279,8 @@ export function registerSettingsRoute(ctx, store, config, deps = {}) {
               credentialConfigured = false
             }
           }
-          // The companion is opt-in: installing this bundle does not install it,
-          // and enabling the takeover requires it, so the page reports readiness.
+          // The companion is recommended but optional: installing this bundle
+          // does not install it, and the page shows a hint while it is missing.
           let companionInstalled
           if (typeof deps.companionInstalled === 'function') {
             try {
@@ -325,20 +325,6 @@ export function registerSettingsRoute(ctx, store, config, deps = {}) {
             settings = normalizeSettings(payload.settings)
           } catch (error) {
             return failure('bad-request', error instanceof Error ? error.message : String(error))
-          }
-          if (settings.enabled === true && typeof deps.companionInstalled === 'function') {
-            let ready = false
-            try {
-              ready = (await deps.companionInstalled()) === true
-            } catch {
-              ready = false
-            }
-            if (!ready) {
-              const name = typeof deps.companionPackage === 'string'
-                ? deps.companionPackage
-                : 'dsh-plugin-plain-session-id'
-              return failure('companion-required', `enabling the takeover requires ${name}; install and enable it in this profile first`)
-            }
           }
           const saved = await store.save(settings)
           return { ok: true, value: { settings: saved, dataPath: store.path } }

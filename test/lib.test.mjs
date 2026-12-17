@@ -266,23 +266,47 @@ test('resolveProviderSessionId strips the prefix through the companion', async (
   )
 })
 
-test('resolveProviderSessionId fails instead of silently using the stored id', async () => {
-  await assert.rejects(
-    resolveProviderSessionId({}, { id: 'session-abc' }, resolveConfig({}), { plainSessionIdModule: null }),
-    /requires dsh-plugin-plain-session-id/,
+test('resolveProviderSessionId uses the stored id when no active companion is present', async () => {
+  const config = resolveConfig({})
+  // No companion module: the model request keeps the stored DSH id, so alpha does too.
+  assert.equal(
+    await resolveProviderSessionId({}, { id: 'session-abc' }, config, { plainSessionIdModule: null }),
+    'session-abc',
   )
-  const broken = {
+  const usable = {
     resolvePrefixes: config => config.prefixes,
     defaultLineagePath: () => '/tmp/lineage.json',
     readLineage: () => new Map(),
     lineageParentOf: () => undefined,
+    lineageRootFor: () => undefined,
+    rootSessionId: () => undefined,
+  }
+  const inactiveLoader = {
+    loader: {
+      entries: () => [{
+        options: { name: COMPANION_PACKAGE, config: {} },
+        disabled: true,
+        fiber: { state: 4 },
+      }],
+    },
+  }
+  // An installed but inactive companion does not rewrite model requests either.
+  assert.equal(
+    await resolveProviderSessionId({}, { id: 'session-abc' }, config, {
+      plainSessionIdModule: usable,
+      ...inactiveLoader,
+    }),
+    'session-abc',
+  )
+  const broken = {
+    ...usable,
     lineageRootFor: () => {
       throw new Error('lineage graph is broken')
     },
-    rootSessionId: () => undefined,
   }
+  // A failing active companion is still reported instead of silently diverging.
   await assert.rejects(
-    resolveProviderSessionId({}, { id: 'session-abc' }, resolveConfig({}), { plainSessionIdModule: broken }),
+    resolveProviderSessionId({}, { id: 'session-abc' }, config, { plainSessionIdModule: broken }),
     /lineage graph is broken/,
   )
 })

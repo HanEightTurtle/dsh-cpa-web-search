@@ -551,17 +551,18 @@ test('a provider+model override replaces the default backend', async () => {
   assert.equal(official.calls.length, 0)
 })
 
-test('the alpha backend fails when the required companion is unavailable', async () => {
+test('the alpha backend sends the stored session id when the companion is unavailable', async () => {
   const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
   const ctx = createCtx()
   const official = officialDefinition()
   const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
-  const deps = { ...depsFor(store, routedFetch([])), plainSessionIdModule: null }
+  const fetches = []
+  const deps = { ...depsFor(store, routedFetch(fetches)), plainSessionIdModule: null }
   applyWith(ctx, CONFIG, deps)
   ctx.events.emit('agent/created', { agent: fake.agent })
   const record = fake.registrations[0]
 
-  await assert.rejects(record.definition.execute({ queries: ['query'] }, {
+  const result = await record.definition.execute({ queries: ['query'] }, {
     agent: {
       session: {
         id: 'session-abc',
@@ -569,7 +570,9 @@ test('the alpha backend fails when the required companion is unavailable', async
       },
     },
     signal: new AbortController().signal,
-  }), /requires dsh-plugin-plain-session-id/)
+  })
+  assert.equal(JSON.parse(fetches[0].init.body).id, 'session-abc')
+  assert.equal(result.sources.length, 1)
   assert.equal(official.calls.length, 0)
 })
 

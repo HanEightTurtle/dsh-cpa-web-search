@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "CPA web search",
-    "description": "Replaces the official web_search with CPA's alpha search or DeepSeek official search, routed by provider and model. Off by default; unmanaged routes keep the official tool. Enabling the takeover requires the dsh-plugin-plain-session-id companion, which is not installed automatically."
+    "description": "Replaces the official web_search with CPA's alpha search or DeepSeek official search, routed by provider and model. Off by default; unmanaged routes keep the official tool. The recommended dsh-plugin-plain-session-id companion is optional: installing it aligns the alpha search session id with model requests, and the takeover also works without it."
   }
 }

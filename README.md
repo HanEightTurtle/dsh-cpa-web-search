@@ -30,32 +30,34 @@ reported to the caller instead of silently running the official search.
   `apiKeyEnv` (default `CPA_API_KEY`), which should be the same reference the
   CPA provider in DSH's web settings uses. The value stays in the DSH
   credential store, and the plugin never reads the process environment.
-- For `alpha`: a Codex-capable credential on CPA, and
+- For `alpha`: a Codex-capable credential on CPA. The recommended, optional
+  companion
   [`dsh-plugin-plain-session-id`](https://github.com/HanEightTurtle/dsh-plugin-plain-session-id)
-  `>=0.3.3` installed and enabled (its Loader row must exist and be active). The
-  companion resolves the same provider-facing session id that normal model
-  requests use, including seeded subagents, conversation forks, and excluded
-  provider routes. Its active Loader-row config is authoritative for the prefix
-  list, seeded/fork lineage, custom lineage path, and excluded providers; this
-  plugin's fields are only a fallback when that row cannot be read. Without the
-  companion an `alpha` call fails instead of sending an unshared id, and the
-  settings page refuses to enable the takeover.
+  `>=0.3.3` is not required. When it is installed and active (its Loader row
+  exists and is active), the companion resolves the same provider-facing
+  session id that normal model requests use, including seeded subagents,
+  conversation forks, and excluded provider routes. Its active Loader-row
+  config is authoritative for the prefix list, seeded/fork lineage, custom
+  lineage path, and excluded providers; this plugin's fields are only a
+  fallback when that row cannot be read. Without an active companion, model
+  requests keep the stored DSH session id and `alpha` sends that same stored
+  id instead of failing.
 - For `deepseek`: the model must be served by CPA's DeepSeek official
   (Anthropic-compatible) channel. An OpenAI-compatible channel translates the
   native server tool into an ordinary function tool, which DeepSeek does not
   execute as a search.
 
-The `deepseek` backend never calls the companion, but enabling the takeover is
-all-or-nothing, so the companion is required for both backends. It is declared
-as an optional peer dependency: installing this bundle does not install it.
+The `deepseek` backend never calls the companion. The companion is declared as
+an optional peer dependency and recommended for `alpha`, but enabling the
+takeover does not require it: installing this bundle does not install it.
 
 ## Install
 
 Install the bundle from **Plugins → Add plugin** in DSH.
 
-The companion is deliberately not installed with it. Because it is an optional
-peer dependency, pnpm leaves it out; install and enable it separately from
-**Plugins → Add plugin**:
+The companion is not installed with this bundle. Because it is an optional
+peer dependency, pnpm leaves it out; installing and enabling it separately from
+**Plugins → Add plugin** is recommended, not required:
 
 ```text
 dsh-plugin-plain-session-id
@@ -63,9 +65,8 @@ dsh-plugin-plain-session-id
 
 The plugin page repeats the package name with a link to the
 [companion repository](https://github.com/HanEightTurtle/dsh-plugin-plain-session-id)
-and a shortcut to the plugin list while it is missing or inactive. The Host also
-rejects an enable request until the companion is installed and its Loader row is
-enabled and active.
+and a shortcut to the plugin list while it is missing or inactive, but enabling
+the takeover is allowed either way.
 
 Install from a Git spec pinned to a full commit, or from a local checkout:
 
@@ -178,8 +179,9 @@ overridden.
 ### alpha
 
 `web_search` keeps the official tool name, schema, renderer, and card. The
-replacement sends the current provider-facing session id, the route model, the
-turn's real human prompt, and the queries:
+replacement sends the current provider-facing session id (following the
+companion's prefix/lineage rules when it is active, otherwise the stored DSH
+session id), the route model, the turn's real human prompt, and the queries:
 
 ```json
 {
@@ -275,11 +277,10 @@ names its reason (`the profile could not be read`, `the provider settings have
 no baseURL`, `no provider settings entry`).
 
 The `load` response carries `companionInstalled`. While it is `false`, the page
-blocks enabling (an already-enabled takeover can still be turned off), shows the
-package name, the repository link, and a plugin-list shortcut, and offers
-**Re-check** after the companion is installed. `save` enforces the same rule on
-the Host: an `enabled: true` document is rejected with `companion-required`, so
-a client cannot skip the check.
+shows the optional recommendation with the package name, the repository link, a
+plugin-list shortcut, and **Re-check** after installation, but it does not block
+enabling. `save` accepts `enabled: true` whether or not the companion is
+present.
 
 The state file is written atomically with mode `0600`:
 
@@ -339,9 +340,10 @@ The suite covers endpoint construction, request bodies, alpha and deepseek
 response parsing, rank interleaving, citation-anchor deduplication, truncation,
 citation fallback, snippet limits, credential resolution, default and override
 routing, provider exclusion, alpha turn semantics, the `web_fetch` guarantee,
-backend rebuilds, absence of fallback, model changes, the required companion,
-companion gating of the enable path, companion error propagation, provider-profile
-`baseURL` discovery and its page annotation, state read/write/corruption recovery, serialized
+backend rebuilds, absence of fallback, model changes, the optional companion and
+its raw-id fallback, companion readiness reporting, companion error propagation,
+provider-profile `baseURL` discovery and its page annotation, state
+read/write/corruption recovery, serialized
 saves, RPC admission, and client page registration.
 
 ## License

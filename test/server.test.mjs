@@ -257,7 +257,7 @@ test('RPC load reports companion readiness and its package name', async () => {
   assert.equal(result.value.companionPackage, 'dsh-plugin-plain-session-id')
 })
 
-test('RPC save refuses to enable while the companion is missing', async () => {
+test('RPC save enables without the companion because it is only recommended', async () => {
   const store = createStore()
   let checks = 0
   const { ctx, handler } = createRpcContext()
@@ -269,17 +269,11 @@ test('RPC save refuses to enable while the companion is missing', async () => {
     },
     companionPackage: 'dsh-plugin-plain-session-id',
   })
-  const denied = await handler()('save', { settings: { enabled: true, overrides: {}, headers: {} } }, undefined, owner())
-  assert.equal(denied.ok, false)
-  assert.equal(denied.error.code, 'companion-required')
-  assert.match(denied.error.message, /dsh-plugin-plain-session-id/)
-  assert.equal(checks, 1)
-  // The refused save wrote nothing.
-  assert.deepEqual(store.get(), { enabled: false, overrides: {}, headers: {} })
-  // Disabling is always allowed.
-  const disabled = await handler()('save', { settings: { enabled: false, overrides: {}, headers: {} } }, undefined, owner())
-  assert.equal(disabled.ok, true)
-  assert.equal(checks, 1)
+  const result = await handler()('save', { settings: { enabled: true, overrides: {}, headers: {} } }, undefined, owner())
+  assert.equal(result.ok, true)
+  assert.equal(store.get().enabled, true)
+  // Enabling does not probe or require the companion.
+  assert.equal(checks, 0)
 })
 
 test('RPC save enables once the companion is installed', async () => {

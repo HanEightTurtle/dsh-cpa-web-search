@@ -342,7 +342,7 @@ export function stripSessionPrefix(value, prefixes = DEFAULT_SESSION_PREFIXES) {
   return value
 }
 
-/** The companion is a declared peer and the only lineage-aware id resolver. */
+/** Recommended companion package: when active, alpha mirrors its provider-facing id. */
 export const COMPANION_PACKAGE = 'dsh-plugin-plain-session-id'
 
 // Cordis FiberState: PENDING=0, LOADING=1, ACTIVE=2, FAILED=3, DISPOSED=4,
@@ -425,11 +425,11 @@ async function loadPlainSessionIdModule(deps, ctx, refresh = false) {
   if (deps !== undefined && deps !== null && deps.plainSessionIdModule !== undefined) {
     return deps.plainSessionIdModule
   }
-  // A companion installed after this plugin loaded must be visible to the
-  // settings page's readiness check, so that check asks for a fresh resolution.
+  // A companion installed after this plugin loaded must become visible without
+  // a restart, so a missing module is not cached and a refresh retries.
   if (refresh) plainSessionIdModulePromise = undefined
   if (plainSessionIdModulePromise === undefined) {
-    plainSessionIdModulePromise = (async () => {
+    const attempt = (async () => {
       try {
         return await import(COMPANION_PACKAGE)
       } catch {
@@ -443,6 +443,10 @@ async function loadPlainSessionIdModule(deps, ctx, refresh = false) {
         return undefined
       }
     })()
+    plainSessionIdModulePromise = attempt
+    const loaded = await attempt
+    if (loaded === undefined && plainSessionIdModulePromise === attempt) plainSessionIdModulePromise = undefined
+    return loaded
   }
   return plainSessionIdModulePromise
 }
@@ -456,13 +460,6 @@ export async function companionInstalled(ctx, deps = {}) {
   const module = await loadPlainSessionIdModule(deps, ctx, true)
   if (!hasCompanionLineage(module)) return false
   return companionEntryActive(ctx, deps)
-}
-
-function missingCompanionError() {
-  return new Error(
-    `${TOOL_NAME} requires ${COMPANION_PACKAGE}; `
-    + `install and enable ${COMPANION_PACKAGE} in this profile`,
-  )
 }
 
 /**
@@ -518,20 +515,19 @@ function companionLineageGraph(ctx, companion, path) {
 }
 
 /**
- * Resolve the same provider-facing session id that dsh-plugin-plain-session-id
- * sends: lineage-aware for seeded subagents and recorded forks. The companion
- * is a prerequisite, so a profile without it fails the alpha call instead of
- * silently sending a provider id the companion would not have sent. A failing
- * companion is also an error: falling back to the raw stored id would break the
- * shared prompt-cache lineage.
+ * Resolve the provider-facing session id the model request would use. When
+ * dsh-plugin-plain-session-id is installed and active, mirror its prefix and
+ * lineage rules (its active Loader-row config is authoritative; this plugin's
+ * fields are only a fallback when no row can be read). The companion is
+ * recommended, not required: without an active companion the model request
+ * keeps the stored DSH id, so alpha sends that same id. A failing active
+ * companion is still an error so alpha does not silently diverge from it.
  */
 export async function resolveProviderSessionId(ctx, session, config, deps = {}) {
   const own = session !== undefined && session !== null && session.id !== undefined ? String(session.id) : ''
   if (own === '') return ''
   const companion = await loadPlainSessionIdModule(deps, ctx)
-  if (!hasCompanionLineage(companion)) {
-    throw missingCompanionError()
-  }
+  if (!hasCompanionLineage(companion) || !companionEntryActive(ctx, deps)) return own
   const runtime = resolveCompanionRuntime(ctx, config, deps, companion)
   const provider = typeof deps.provider === 'string' ? deps.provider : ''
   if (provider !== '' && isExcludedProvider(provider, runtime.excludedProviders)) {
@@ -1184,8 +1180,6 @@ function sessionIdOf(agent) {
   return typeof id === 'string' ? id : ''
 }
 
-let missingCompanionReported = false
-
 /**
  * Track Agents and install/dispose their scoped replacement of the official
  * `web_search`.
@@ -1441,22 +1435,6 @@ export function applyWith(ctx, rawConfig, deps = {}) {
   }
   const manager = createAgentManager({ ctx, config, store, fetchImpl, deps: lookupDeps })
 
-  // With the default model-prefix rule, any enabled gpt-* route uses alpha, so
-  // probe once whenever the plugin is enabled rather than only for overrides.
-  // The probe refreshes the cached module so a companion installed later is
-  // seen without a restart.
-  const reportMissingCompanion = () => {
-    if (store.get().enabled !== true) return
-    void loadPlainSessionIdModule(lookupDeps, ctx, true).then(module => {
-      if (hasCompanionLineage(module) || missingCompanionReported) return
-      missingCompanionReported = true
-      log(ctx, 'error', missingCompanionError().message)
-    }).catch(() => {
-      /* a failed status probe must not break installation */
-    })
-  }
-  reportMissingCompanion()
-
   if (deps.registerSettingsRoute !== false) {
     try {
       registerSettingsRoute(ctx, store, config, {
@@ -1491,7 +1469,6 @@ export function applyWith(ctx, rawConfig, deps = {}) {
     listen('tools/change', () => manager.scheduleResync())
     const unsubscribe = typeof store.subscribe === 'function'
       ? store.subscribe(() => {
-          reportMissingCompanion()
           manager.syncAll()
         })
       : undefined

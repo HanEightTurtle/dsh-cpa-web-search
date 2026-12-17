@@ -1,7 +1,8 @@
-# Enabling the takeover requires dsh-plugin-plain-session-id >=0.3.3 installed
-# and enabled (the alpha backend uses it for the provider-facing session id).
-# It is an optional peer, so installing this bundle does not install it; the
-# settings page shows the install hint and refuses to enable until it exists.
+# dsh-plugin-plain-session-id >=0.3.3 is a recommended, optional companion:
+# when installed and enabled, the alpha backend mirrors its provider-facing
+# session id. It is an optional peer, so installing this bundle does not install
+# it, and the takeover works without it (sending the stored DSH session id). The
+# settings page shows the install hint while it is missing without blocking.
 #
 # Alpha identity headers default to the Codex parameter snapshot bundled with
 # official CPA (`codex-tui` User-Agent and Originator), so a DSH alpha search
