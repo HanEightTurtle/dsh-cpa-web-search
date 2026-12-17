@@ -73,7 +73,7 @@ const DEFAULT_CONFIG = {
   // actually needs the room.
   messagesMaxTokens: 8192,
   messagesMaxUses: 5,
-  messagesUserAgent: 'dsh-cpa-web-search/0.1.0',
+  messagesUserAgent: 'dsh-cpa-web-search/0.1.1',
   messagesAnthropicVersion: '2023-06-01',
 }
 

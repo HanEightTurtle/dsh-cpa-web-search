@@ -174,7 +174,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
   assert.equal('sessionIdMode' in config, false)
   assert.equal('forkLineagePath' in config, false)
   assert.equal('defaultHeaders' in config, false)
-  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.1.0')
+  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.1.1')
   // Empty means the routed provider's own profile supplies the endpoint.
   assert.equal(config.baseURL, '')
   assert.equal(resolveConfig({ baseURL: '' }).baseURL, '')
@@ -187,7 +187,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
 
 test('resolveConfig rejects a messagesUserAgent carrying header-breaking characters', () => {
   assert.throws(
-    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.1.0\r\nX-Injected: 1' }),
+    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.1.1\r\nX-Injected: 1' }),
     /messagesUserAgent is invalid/,
   )
   // The empty string stays valid: it suppresses the header.

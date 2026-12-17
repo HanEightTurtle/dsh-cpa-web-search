@@ -166,7 +166,7 @@ the plugin's lower limit.
 | `messagesTimeoutMs` | `90000` | `deepseek` request timeout |
 | `messagesMaxTokens` | `8192` | `deepseek` `max_tokens`; a ceiling, not a target |
 | `messagesMaxUses` | `5` | floor for the native `max_uses`; the request sends `max(this, query count)` |
-| `messagesUserAgent` | `dsh-cpa-web-search/0.1.0` | `deepseek` `User-Agent`; an empty string suppresses it |
+| `messagesUserAgent` | `dsh-cpa-web-search/0.1.1` | `deepseek` `User-Agent`; an empty string suppresses it |
 | `messagesAnthropicVersion` | `2023-06-01` | `anthropic-version` |
 | `dataPath` | `$DSH_HOME/storages/cpa-web-search/state.json` | state file; set an absolute path only to override it |
 

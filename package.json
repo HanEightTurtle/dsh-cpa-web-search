@@ -1,6 +1,6 @@
 {
   "name": "dsh-cpa-web-search",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Replaces DSH web_search with CPA alpha search or DeepSeek official search, routed by provider and model, with no fallback.",
   "icon": "./assets/icon-180.png",
