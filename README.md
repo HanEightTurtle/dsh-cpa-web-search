@@ -68,6 +68,13 @@ The plugin page repeats the package name with a link to the
 and a shortcut to the plugin list while it is missing or inactive, but enabling
 the takeover is allowed either way.
 
+The package is also published on npm, so a registry install is available and
+gives the Plugins page a version list to update from:
+
+```sh
+npm view dsh-cpa-web-search version
+```
+
 Install from a Git spec pinned to a full commit, or from a local checkout:
 
 ```text
@@ -77,6 +84,11 @@ github:HanEightTurtle/dsh-cpa-web-search#<40-character-commit>
 The pin matters: DSH records a Git bundle's origin only from a spec pinned to a
 full commit, and that is what its update operation compares against. A branch or
 tag installs but cannot be updated in place.
+
+Release publishing runs in CI: pushing a `vX.Y.Z` tag triggers the `publish`
+workflow, which fails if the tag and `package.json`'s `version` disagree and
+otherwise publishes through npm's trusted publisher. No npm token is stored in
+the repository or in Actions secrets.
 
 Use the Plugins page or `plugin_manager`'s `install_bundle`, not `dsh plugin add`
 alone: the latter only forwards to pnpm and does not select the bundle in the

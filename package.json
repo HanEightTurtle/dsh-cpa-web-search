@@ -3,19 +3,36 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Replaces DSH web_search with CPA alpha search or DeepSeek official search, routed by provider and model, with no fallback.",
+  "icon": "./assets/icon-180.png",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HanEightTurtle/dsh-cpa-web-search.git"
   },
+  "homepage": "https://github.com/HanEightTurtle/dsh-cpa-web-search#readme",
+  "bugs": "https://github.com/HanEightTurtle/dsh-cpa-web-search/issues",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
+  "files": [
+    "index.js",
+    "lib.js",
+    "defaults.js",
+    "state.js",
+    "server.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "assets/icon-180.png",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "check": "node --check lib.js && node --check index.js && node --check defaults.js && node --check state.js && node --check server.js && node --check client.js && node --test test/*.test.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm run check"
   },
   "dsh": {
     "bundle": {
@@ -45,5 +62,12 @@
     "node": ">=24.9.0"
   },
   "license": "MIT",
-  "icon": "./assets/icon-180.png"
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "web-search",
+    "cpa",
+    "deepseek"
+  ]
 }
