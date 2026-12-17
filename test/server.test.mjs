@@ -354,12 +354,16 @@ function createDirectContext(peer = { principal: { kind: 'owner' } }) {
   return { ctx, route: () => route }
 }
 
-function createExchange({ url = `${RPC_PATH}/load`, method = 'POST', body = {}, query } = {}) {
+function createExchange({ url = `${RPC_PATH}/load`, method = 'POST', contentType = 'application/json', query } = {}) {
   const req = new EventEmitter()
   req.url = query ?? url
   req.method = method
-  req.headers = { 'content-type': 'application/json' }
+  req.headers = { 'content-type': contentType }
   req.destroy = () => {}
+  let resumed = false
+  req.resume = () => {
+    resumed = true
+  }
   const response = { status: 0, headers: {}, body: '' }
   const res = {
     writeHead(status, headers) {
@@ -371,10 +375,18 @@ function createExchange({ url = `${RPC_PATH}/load`, method = 'POST', body = {}, 
       req.emit('done')
     },
   }
-  return { req, res, response, send: payload => {
-    req.emit('data', Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload)))
-    req.emit('end')
-  } }
+  return {
+    req,
+    res,
+    response,
+    resumed: () => resumed,
+    send: payload => {
+      req.emit('data', Buffer.isBuffer(payload)
+        ? payload
+        : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload)))
+      req.emit('end')
+    },
+  }
 }
 
 test('the direct route answers the client envelope when the Connection channel is unusable', async () => {
@@ -422,4 +434,68 @@ test('the direct route rejects a non-owner peer and an unknown method', async ()
   const envelope = JSON.parse(unknown.response.body)
   assert.equal(envelope.result.ok, false)
   assert.equal(envelope.result.error.code, 'gateway/bad-request')
+})
+
+test('the direct route validates the media type, body, and envelope', async () => {
+  const store = createStore()
+  const { ctx, route } = createDirectContext()
+  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
+
+  const wrongType = createExchange({ contentType: 'text/plain' })
+  const wrongTypeDone = new Promise(resolve => wrongType.req.once('done', resolve))
+  const wrongTypeCall = route().handler(wrongType.req, wrongType.res)
+  await wrongTypeDone
+  await wrongTypeCall
+  assert.equal(wrongType.response.status, 415)
+
+  const malformed = createExchange()
+  const malformedDone = new Promise(resolve => malformed.req.once('done', resolve))
+  const malformedCall = route().handler(malformed.req, malformed.res)
+  malformed.send('not json')
+  await malformedDone
+  await malformedCall
+  assert.equal(malformed.response.status, 400)
+
+  const invalidEnvelope = createExchange()
+  const invalidDone = new Promise(resolve => invalidEnvelope.req.once('done', resolve))
+  const invalidCall = route().handler(invalidEnvelope.req, invalidEnvelope.res)
+  invalidEnvelope.send({ type: 'client-request', rpcId: 'rpc-3', payload: {} })
+  await invalidDone
+  await invalidCall
+  assert.equal(invalidEnvelope.response.status, 200)
+  const envelope = JSON.parse(invalidEnvelope.response.body)
+  assert.equal(envelope.type, 'server-response')
+  assert.equal(envelope.rpcId, 'rpc-3')
+  assert.equal(envelope.result.ok, false)
+  assert.equal(envelope.result.error.code, 'gateway/bad-request')
+})
+
+test('the direct route answers an oversized body with 413 and drains it', async () => {
+  const store = createStore()
+  const { ctx, route } = createDirectContext()
+  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
+
+  const oversized = createExchange()
+  const done = new Promise(resolve => oversized.req.once('done', resolve))
+  const call = route().handler(oversized.req, oversized.res)
+  oversized.send(Buffer.alloc(1024 * 1024 + 1, 0x61))
+  await done
+  await call
+  assert.equal(oversized.response.status, 413)
+  assert.equal(oversized.response.headers.connection, 'close')
+  assert.match(oversized.response.body, /too large/)
+  assert.equal(oversized.resumed(), true)
+})
+
+test('the direct route stops quietly when the client aborts the request', async () => {
+  const store = createStore()
+  const { ctx, route } = createDirectContext()
+  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
+
+  const aborted = createExchange()
+  const call = route().handler(aborted.req, aborted.res)
+  aborted.req.emit('aborted')
+  await call
+  assert.equal(aborted.response.status, 0)
+  assert.equal(aborted.response.body, '')
 })

@@ -59,6 +59,8 @@ test('client module registers the localized bundle configuration page', async ()
   assert.equal(registrations[0].ns, 'cpaWebSearch')
   assert.ok(registrations[0].dictionaries.en.title)
   assert.ok(registrations[0].dictionaries.zh.title)
+  assert.ok(registrations[0].dictionaries.en.endpointInvalidBaseURL)
+  assert.ok(registrations[0].dictionaries.zh.endpointInvalidBaseURL)
   // The companion hint is part of the page, not only the README.
   assert.match(registrations[0].dictionaries.en.companionMissing, /dsh-plugin-plain-session-id/)
   assert.match(registrations[0].dictionaries.zh.companionMissing, /dsh-plugin-plain-session-id/)

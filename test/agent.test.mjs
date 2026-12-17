@@ -417,6 +417,25 @@ test('a call with no endpoint anywhere fails before the network', async () => {
   assert.equal(fetches.length, 0)
 })
 
+test('a call with an invalid profile endpoint fails before the network', async () => {
+  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const ctx = createCtx([], 'ftp://cpa.internal:8317/v1')
+  const official = officialDefinition()
+  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
+  const fetches = []
+  applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+
+  await assert.rejects(
+    fake.registrations[0].definition.execute({ queries: ['query'] }, {
+      agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
+      signal: new AbortController().signal,
+    }),
+    /invalid CPA endpoint for provider "cpa"/,
+  )
+  assert.equal(fetches.length, 0)
+})
+
 test('an explicit maxQueries override is advertised and enforced', () => {
   const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
   const ctx = createCtx()

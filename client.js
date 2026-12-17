@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
         endpointHostRestartShort: 'unknown until the Host is restarted',
         endpointNoLoader: 'unknown: the profile could not be read',
         endpointNoBaseURL: 'unknown: the provider settings have no baseURL',
+        endpointInvalidBaseURL: 'unknown: the provider baseURL is not an http(s) URL without a query or fragment',
         endpointNoEntry: 'unknown: no provider settings entry',
         endpointLookupFailed: 'unknown: reading the provider settings failed',
         endpointWarningTitle: 'Missing CPA endpoint',
@@ -113,6 +114,7 @@ window.__ModuleLoader__.load({
         endpointHostRestartShort: '需重启 DSH 后才可读取',
         endpointNoLoader: '未知：无法读取 profile',
         endpointNoBaseURL: '未知：provider 设置里没有 baseURL',
+        endpointInvalidBaseURL: '未知：provider 的 baseURL 不是不带查询串或片段的 http(s) 地址',
         endpointNoEntry: '未知：没有该 provider 的设置条目',
         endpointLookupFailed: '未知：读取 provider 设置失败',
         endpointWarningTitle: '缺少 CPA 请求地址',
@@ -295,12 +297,24 @@ window.__ModuleLoader__.load({
       return JSON.parse(JSON.stringify(value))
     }
 
+    const hasOwn = (object, key) => object !== null
+      && typeof object === 'object'
+      && Object.prototype.hasOwnProperty.call(object, key)
+
+    function setOwn(object, key, value) {
+      Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true })
+    }
+
     function emptySettings() {
       return { enabled: false, overrides: {}, headers: {} }
     }
 
     function routeOverride(settings, provider, model) {
-      const backend = settings?.overrides?.[provider]?.[model]
+      const overrides = settings?.overrides
+      if (!hasOwn(overrides, provider)) return ''
+      const models = overrides[provider]
+      if (!hasOwn(models, model)) return ''
+      const backend = models[model]
       return backend === 'alpha' || backend === 'deepseek' ? backend : ''
     }
 
@@ -350,10 +364,13 @@ window.__ModuleLoader__.load({
         setSettings(current => {
           if (current === null) return current
           const overrides = { ...(current.overrides ?? {}) }
-          const models = { ...(overrides[provider] ?? {}) }
+          const existing = hasOwn(overrides, provider) ? overrides[provider] : undefined
+          const models = existing !== null && typeof existing === 'object' && !Array.isArray(existing)
+            ? { ...existing }
+            : {}
           if (backend === '') delete models[model]
-          else models[model] = backend
-          if (Object.keys(models).length > 0) overrides[provider] = models
+          else setOwn(models, model, backend)
+          if (Object.keys(models).length > 0) setOwn(overrides, provider, models)
           else delete overrides[provider]
           return { ...current, overrides }
         })
@@ -368,7 +385,9 @@ window.__ModuleLoader__.load({
             delete overrides[provider]
           } else {
             const models = (data?.catalog ?? []).find(item => item.id === provider)?.models ?? []
-            overrides[provider] = Object.fromEntries(models.map(model => [model.id, backend]))
+            const selected = {}
+            for (const model of models) setOwn(selected, model.id, backend)
+            setOwn(overrides, provider, selected)
           }
           return { ...current, overrides }
         })
@@ -448,6 +467,7 @@ window.__ModuleLoader__.load({
         if (hostOutdated) return tr('endpointHostRestartShort')
         if (reason === 'no-loader') return tr('endpointNoLoader')
         if (reason === 'no-baseurl') return tr('endpointNoBaseURL')
+        if (reason === 'invalid-baseurl') return tr('endpointInvalidBaseURL')
         if (reason === 'lookup-failed') return tr('endpointLookupFailed')
         return tr('endpointNoEntry')
       }
@@ -480,7 +500,10 @@ window.__ModuleLoader__.load({
                 h('strong', null, tr('companionTitle')),
                 h('p', { style: styles.hint }, tr('companionMissing')),
                 h('div', { style: styles.dialogActions },
-                  h('button', { type: 'button', style: styles.button, onClick: () => setCompanionOpen(true) }, tr('companionInstall')),
+                  h('button', { type: 'button', style: styles.button, onClick: () => {
+                    setCompanionCopied(false)
+                    setCompanionOpen(true)
+                  } }, tr('companionInstall')),
                   h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => void load() }, tr('companionRecheck')),
                 ),
               )

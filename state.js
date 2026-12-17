@@ -124,6 +124,14 @@ export function effectiveHeaders(headers) {
   return out
 }
 
+/**
+ * Fill omitted header fields from `defaults`; an explicit value, including an
+ * empty string that suppresses a header, always wins.
+ */
+function mergeHeaderDefaults(headers, defaults) {
+  return normalizeHeaders({ ...defaults, ...headers })
+}
+
 /** `$DSH_HOME/storages/cpa-web-search/state.json`, matching other DSH plugins. */
 export function defaultStatePath(ctx) {
   let home
@@ -151,9 +159,9 @@ export function resolveDataPath(ctx, config) {
 
 /**
  * Read and validate one state document. A missing file returns undefined.
- * When the document carries no usable header entries, `options.headers`
- * (the configured seed) supplies them: a missing field falls back to the
- * built-in defaults, while an explicit empty string still suppresses a header.
+ * When `options.headers` (the configured seed) is supplied, omitted header
+ * fields fall back to it per field, while an explicit value, including an
+ * empty string that suppresses a header, still wins.
  */
 export function readSettingsFile(path, options = {}) {
   let text
@@ -167,8 +175,8 @@ export function readSettingsFile(path, options = {}) {
   if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('state must be a JSON object')
   if (doc.version !== STATE_VERSION) throw new Error(`unsupported state version ${String(doc.version)}`)
   const settings = normalizeSettings(doc)
-  if (Object.keys(settings.headers).length === 0 && options?.headers !== undefined && options.headers !== null) {
-    settings.headers = normalizeHeaders(options.headers)
+  if (options?.headers !== undefined && options.headers !== null) {
+    settings.headers = mergeHeaderDefaults(settings.headers, normalizeHeaders(options.headers))
   }
   return settings
 }
@@ -252,7 +260,11 @@ export function createSettingsStore(ctx, config) {
     /** Serialize writes so two pages cannot overwrite each other out of order. */
     async save(next) {
       const operation = queue.then(async () => {
-        const saved = await writeSettingsFile(path, next)
+        const normalized = normalizeSettings(next)
+        const saved = await writeSettingsFile(path, {
+          ...normalized,
+          headers: mergeHeaderDefaults(normalized.headers, defaults.headers),
+        })
         settings = saved
         error = ''
         const value = snapshot()

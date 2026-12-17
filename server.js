@@ -138,6 +138,11 @@ function readJson(req) {
       settled = true
       reject(error)
     }
+    const aborted = () => {
+      const error = new Error('client aborted the request')
+      error.code = 'CLIENT_ABORTED'
+      fail(error)
+    }
     req.on('data', chunk => {
       if (settled) return
       size += chunk.length
@@ -159,6 +164,10 @@ function readJson(req) {
       }
     })
     req.on('error', fail)
+    req.on('aborted', aborted)
+    req.on('close', () => {
+      if (!settled && req.complete !== true) aborted()
+    })
   })
 }
 
@@ -207,10 +216,13 @@ function createDirectRoute(connection, handler) {
     try {
       body = await readJson(req)
     } catch (error) {
+      if (error?.code === 'CLIENT_ABORTED') return
       if (error?.code === 'BODY_TOO_LARGE') {
-        res.writeHead(413, { connection: 'close' })
-        res.end()
-        req.destroy()
+        // Answer before closing so the client sees a stable 413 instead of a
+        // connection reset, and drain whatever remains of the request body.
+        res.writeHead(413, { connection: 'close', 'content-type': 'text/plain; charset=utf-8' })
+        res.end('request body too large')
+        if (typeof req.resume === 'function') req.resume()
         return
       }
       res.writeHead(400)

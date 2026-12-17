@@ -147,19 +147,28 @@ function readBoolean(value, fallback, field) {
   return value
 }
 
+/** Validate an explicit or profile-supplied API base address. Throws on a bad value. */
+export function validateBaseURL(baseURL, field = 'baseURL') {
+  let parsed
+  try {
+    parsed = new URL(baseURL)
+  } catch {
+    throw new Error(`${field} must be an absolute http or https URL`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${field} must use http or https`)
+  }
+  if (parsed.hash !== '' || parsed.search !== '') {
+    throw new Error(`${field} must not contain a query or fragment`)
+  }
+  return baseURL
+}
+
 /** Resolve and validate the plugin configuration. Throws on a bad value. */
 export function resolveConfig(raw) {
   const source = asObject(raw)
   const baseURL = readOptionalString(source.baseURL, DEFAULT_CONFIG.baseURL, 'baseURL')
-  if (baseURL !== '') {
-    const parsed = new URL(baseURL)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('baseURL must use http or https')
-    }
-    if (parsed.hash !== '' || parsed.search !== '') {
-      throw new Error('baseURL must not contain a query or fragment')
-    }
-  }
+  if (baseURL !== '') validateBaseURL(baseURL, 'baseURL')
   const apiKeyEnv = readString(source.apiKeyEnv, DEFAULT_CONFIG.apiKeyEnv, 'apiKeyEnv')
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) {
     throw new Error('apiKeyEnv must be a POSIX environment variable name')
@@ -232,8 +241,9 @@ export function messagesEndpoint(baseURL) {
  *
  * `reason` is `'ok'` when an address was found, otherwise one of
  * `'no-loader'` (the Loader is not reachable from this context),
- * `'no-entry'` (no profile entry declares this provider), or
- * `'no-baseurl'` (the entry exists but carries no address).
+ * `'no-entry'` (no profile entry declares this provider),
+ * `'no-baseurl'` (the entry exists but carries no address), or
+ * `'invalid-baseurl'` (the entry's address is not a usable http(s) URL).
  */
 function resolveLoader(ctx, deps = {}) {
   // Three anchors, in order of reliability: an injected Loader handed in by
@@ -271,7 +281,15 @@ export function providerBaseURLLookup(ctx, provider, deps = {}) {
     const profile = providers[provider]
     if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) continue
     const baseURL = profile.baseURL
-    if (typeof baseURL === 'string' && baseURL.trim() !== '') return { baseURL: baseURL.trim(), reason: 'ok' }
+    if (typeof baseURL === 'string' && baseURL.trim() !== '') {
+      const trimmed = baseURL.trim()
+      try {
+        validateBaseURL(trimmed, `provider ${provider} baseURL`)
+        return { baseURL: trimmed, reason: 'ok' }
+      } catch {
+        return { baseURL: '', reason: 'invalid-baseurl' }
+      }
+    }
     return { baseURL: '', reason: 'no-baseurl' }
   }
   return { baseURL: '', reason: 'no-entry' }
@@ -300,6 +318,12 @@ export function baseURLSource(ctx, config, provider, deps = {}) {
 export function resolveBaseURL(ctx, config, provider, deps = {}) {
   const found = baseURLSource(ctx, config, provider, deps)
   if (found.baseURL !== '') return found.baseURL
+  if (found.reason === 'invalid-baseurl') {
+    throw new Error(
+      `invalid CPA endpoint for provider ${JSON.stringify(provider)}: `
+      + 'the provider baseURL must be an absolute http or https URL without a query or fragment',
+    )
+  }
   throw new Error(
     `no CPA endpoint for provider ${JSON.stringify(provider)}: `
     + 'set baseURL in the cpa-web-search config, or give the provider a baseURL in DSH settings',

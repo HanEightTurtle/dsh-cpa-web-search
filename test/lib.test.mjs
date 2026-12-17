@@ -181,6 +181,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
   // An explicit override is still validated as an http(s) origin.
   assert.throws(() => resolveConfig({ baseURL: 'ftp://cpa/v1' }), /http or https/)
   assert.throws(() => resolveConfig({ baseURL: 'http://cpa/v1?x=1' }), /query or fragment/)
+  assert.throws(() => resolveConfig({ baseURL: 'not a url' }), /absolute http or https URL/)
   assert.deepEqual(config.headers, {})
 })
 
@@ -720,6 +721,9 @@ test('providerBaseURLLookup distinguishes the ways an endpoint can be missing', 
   })
   assert.deepEqual(providerBaseURLLookup(loaderWith({ cpa: { baseURL: 'http://cpa:1/v1' } }), 'cpa'), { baseURL: 'http://cpa:1/v1', reason: 'ok' })
   assert.deepEqual(providerBaseURLLookup(loaderWith({ cpa: {} }), 'cpa'), { baseURL: '', reason: 'no-baseurl' })
+  assert.deepEqual(providerBaseURLLookup(loaderWith({ cpa: { baseURL: 'ftp://cpa/v1' } }), 'cpa'), { baseURL: '', reason: 'invalid-baseurl' })
+  assert.deepEqual(providerBaseURLLookup(loaderWith({ cpa: { baseURL: 'http://cpa/v1?x=1' } }), 'cpa'), { baseURL: '', reason: 'invalid-baseurl' })
+  assert.deepEqual(providerBaseURLLookup(loaderWith({ cpa: { baseURL: 'not a url' } }), 'cpa'), { baseURL: '', reason: 'invalid-baseurl' })
   assert.deepEqual(providerBaseURLLookup(loaderWith({ other: { baseURL: 'http://x:1/v1' } }), 'cpa'), { baseURL: '', reason: 'no-entry' })
   assert.deepEqual(providerBaseURLLookup({}, 'cpa'), { baseURL: '', reason: 'no-loader' })
   assert.deepEqual(providerBaseURLLookup({}, ''), { baseURL: '', reason: 'no-entry' })
@@ -734,6 +738,12 @@ test('resolveBaseURL prefers the explicit config and explains a miss', () => {
   assert.equal(resolveBaseURL(ctx, { baseURL: 'http://override:1/v1' }, 'cpa'), 'http://override:1/v1')
   assert.equal(resolveBaseURL(ctx, { baseURL: '' }, 'cpa'), 'http://cpa.internal:8317/v1')
   assert.throws(() => resolveBaseURL({}, { baseURL: '' }, 'cpa'), /no CPA endpoint for provider "cpa"/)
+  const invalid = {
+    get: name => name === 'loader'
+      ? { entries: () => [{ options: { config: { providers: { cpa: { baseURL: 'ftp://cpa.internal:8317/v1' } } } } }] }
+      : undefined,
+  }
+  assert.throws(() => resolveBaseURL(invalid, { baseURL: '' }, 'cpa'), /invalid CPA endpoint for provider "cpa"/)
 })
 
 test('runAlphaSearch sends the expected request and normalizes the response', async () => {

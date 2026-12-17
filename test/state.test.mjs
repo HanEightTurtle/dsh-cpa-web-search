@@ -126,6 +126,17 @@ test('a stored document without headers falls back to the seed headers', async (
   await writeFile(path, JSON.stringify({ version: 1, enabled: true, overrides: {} }))
   const defaults = { headers: { 'User-Agent': 'UA-default', Originator: 'codex-tui' } }
   assert.deepEqual(readSettingsFile(path, defaults).headers, defaults.headers)
+  // A partial header block fills only the omitted field; explicit values win.
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    enabled: true,
+    overrides: {},
+    headers: { Originator: 'custom-origin' },
+  }))
+  assert.deepEqual(readSettingsFile(path, defaults).headers, {
+    'User-Agent': 'UA-default',
+    Originator: 'custom-origin',
+  })
   // Explicit empty strings stay explicit and keep suppressing the headers.
   await writeFile(path, JSON.stringify({
     version: 1,
@@ -134,6 +145,28 @@ test('a stored document without headers falls back to the seed headers', async (
     headers: { 'User-Agent': '', Originator: '' },
   }))
   assert.deepEqual(readSettingsFile(path, defaults).headers, { 'User-Agent': '', Originator: '' })
+})
+
+test('saving an empty header map persists the effective defaults consistently', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cpa-web-search-saved-defaults-'))
+  const path = join(dir, 'state.json')
+  const store = createSettingsStore({ get: () => dir }, {
+    enabled: true,
+    overrides: {},
+    headers: { Originator: 'custom-origin' },
+    dataPath: path,
+  })
+  const saved = await store.save({ enabled: true, overrides: {}, headers: {} })
+  // The in-memory result and a fresh read agree, and a partial save resolves
+  // the omitted field instead of silently dropping it until the next restart.
+  assert.equal(saved.headers['User-Agent'], BUILTIN_HEADERS['User-Agent'])
+  assert.equal(saved.headers.Originator, 'custom-origin')
+  assert.deepEqual(store.get().headers, saved.headers)
+  assert.deepEqual(readSettingsFile(path).headers, saved.headers)
+  const partial = await store.save({ enabled: true, overrides: {}, headers: { 'User-Agent': '' } })
+  assert.equal(partial.headers['User-Agent'], '')
+  assert.equal(partial.headers.Originator, 'custom-origin')
+  assert.deepEqual(readSettingsFile(path).headers, partial.headers)
 })
 
 test('createSettingsStore seeds missing headers from the built-in defaults', async () => {
@@ -208,6 +241,10 @@ test('concurrent saves are serialized and keep the last requested state', async 
   const first = { enabled: true, overrides: { cpa: { 'gpt-example-large': 'alpha' } }, headers: {} }
   const second = { enabled: false, overrides: { cpa: { 'deepseek-flash': 'deepseek' } }, headers: {} }
   await Promise.all([store.save(first), store.save(second)])
-  assert.deepEqual(store.get(), second)
-  assert.deepEqual(readSettingsFile(path), second)
+  const expected = {
+    ...second,
+    headers: { ...BUILTIN_HEADERS },
+  }
+  assert.deepEqual(store.get(), expected)
+  assert.deepEqual(readSettingsFile(path), expected)
 })

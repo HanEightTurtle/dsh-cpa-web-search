@@ -286,7 +286,8 @@ Endpoint discovery runs in the Host half, so it appears only after DSH restarts
 with this version. A page that is newer than the running Host shows **restart
 DSH** instead of claiming the address is absent, and each unreadable provider
 names its reason (`the profile could not be read`, `the provider settings have
-no baseURL`, `no provider settings entry`).
+no baseURL`, `the provider baseURL is not an http(s) URL without a query or
+fragment`, `no provider settings entry`).
 
 The `load` response carries `companionInstalled`. While it is `false`, the page
 shows the optional recommendation with the package name, the repository link, a
@@ -310,12 +311,14 @@ The state file is written atomically with mode `0600`:
 ```
 
 Only `version: 1` is accepted. `overrides` stores manual choices only; an
-unlisted pair follows the prefix rule. Once `headers` is written it is explicit
-and takes precedence over the built-in defaults, so after an upgrade either use
-**Restore default** on the page or update the file by hand. A stored document
-with no usable header entries (for example one saved before `headers` existed)
-falls back to the built-in defaults; an explicit empty string still suppresses
-that header.
+unlisted pair follows the prefix rule. Once `headers` contains a field it is
+explicit and takes precedence over the built-in default for that field, so
+after an upgrade either use **Restore default** on the page or update the file
+by hand. A stored document that omits a header field (for example one saved
+before `headers` existed) falls back to the configured/built-in default for
+that field; an explicit empty string still suppresses that header. Saving from
+the page persists the resolved header map, so the live result and a later read
+after restart agree.
 
 A corrupt state file keeps the configuration seed and reports the read error on
 the page. Concurrent saves are serialized, so the last requested save wins
