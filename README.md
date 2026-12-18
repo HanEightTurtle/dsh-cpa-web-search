@@ -25,13 +25,10 @@ Current state, architecture, module and code constraints are in [docs/README.md]
 
 ## Requirements
 
-- DSH `^0.2.2-rc.5 || ^0.3.0-rc.3` (`engines.dsh`). This release is a
-  transitional dual-host release; follow the running DSH's own Node.js minimum
-  (`0.3.0-rc.3` requires Node `^24.22.3 || >=26.13.1`). The plugin keeps the
-  official `web_search` name, schema, renderer and card on both versions, and
-  uses a compatible built-in definition when a PTC root or route readiness
-  hides the official definition. The next release will support only DSH
-  `^0.3.0-rc.3` and remove the legacy 0.2.x tool-registration path.
+- DSH `^0.3.0-rc.3` (`engines.dsh`) and its Node.js minimum
+  `^24.22.3 || >=26.13.1` (`engines.node`). The plugin keeps the official
+  `web_search` name, schema, renderer and card, and uses a compatible built-in
+  definition when a PTC root or route readiness hides the official definition.
 - A reachable CPA instance. The endpoint is read from the routed provider's own
   profile: the same `providers.<id>.baseURL` that DSH's web settings write for
   the CPA route under `llm-pi-ai`. The plugin keeps no second copy, so changing
@@ -177,7 +174,7 @@ the plugin's lower limit.
 | `messagesTimeoutMs` | `90000` | `deepseek` request timeout |
 | `messagesMaxTokens` | `8192` | `deepseek` `max_tokens`; a ceiling, not a target |
 | `messagesMaxUses` | `5` | floor for the native `max_uses`; the request sends `max(this, query count)` |
-| `messagesUserAgent` | `dsh-cpa-web-search/0.1.2` | `deepseek` `User-Agent`; an empty string suppresses it |
+| `messagesUserAgent` | `dsh-cpa-web-search/0.2.0` | `deepseek` `User-Agent`; an empty string suppresses it |
 | `messagesAnthropicVersion` | `2023-06-01` | `anthropic-version` |
 | `dataPath` | `$DSH_HOME/storages/cpa-web-search/state.json` | state file; set an absolute path only to override it |
 

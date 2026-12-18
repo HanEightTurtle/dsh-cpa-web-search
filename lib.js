@@ -73,7 +73,7 @@ const DEFAULT_CONFIG = {
   // actually needs the room.
   messagesMaxTokens: 8192,
   messagesMaxUses: 5,
-  messagesUserAgent: 'dsh-cpa-web-search/0.1.2',
+  messagesUserAgent: 'dsh-cpa-web-search/0.2.0',
   messagesAnthropicVersion: '2023-06-01',
 }
 
@@ -923,40 +923,25 @@ export function parseMessagesResponse(payload, options) {
  * `1–N` range is rewritten; the rest of the description is the official text.
  *
  * DSH's `defineTool` compiles the parameter spec into JSON Schema, where the
- * property map lives under `parameters.properties`; earlier/simplified
- * definitions keep it directly under `parameters`. Both shapes are handled so
- * the advertised bound matches the enforced bound on old and new hosts.
+ * property map lives under `parameters.properties`.
  */
 export function withQueryBound(official, maxQueries) {
   const parameters = official?.parameters
   if (parameters === null || typeof parameters !== 'object' || Array.isArray(parameters)) return {}
-  const rewrite = description => {
-    if (typeof description !== 'string') return description
-    return /^1–\d+/u.test(description) ? description.replace(/^1–\d+/u, `1–${maxQueries}`) : description
-  }
   const properties = parameters.properties
-  if (properties !== null && typeof properties === 'object' && !Array.isArray(properties)) {
-    const queries = properties.queries
-    if (queries !== null && typeof queries === 'object' && !Array.isArray(queries)) {
-      const bound = rewrite(queries.description)
-      if (bound !== queries.description) {
-        return {
-          parameters: {
-            ...parameters,
-            properties: { ...properties, queries: { ...queries, description: bound } },
-          },
-        }
-      }
-    }
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) return {}
+  const queries = properties.queries
+  if (queries === null || typeof queries !== 'object' || Array.isArray(queries)) return {}
+  const description = queries.description
+  if (typeof description !== 'string' || !/^1–\d+/u.test(description)) return {}
+  const bound = description.replace(/^1–\d+/u, `1–${maxQueries}`)
+  if (bound === description) return {}
+  return {
+    parameters: {
+      ...parameters,
+      properties: { ...properties, queries: { ...queries, description: bound } },
+    },
   }
-  const queries = parameters.queries
-  if (queries !== null && typeof queries === 'object' && !Array.isArray(queries)) {
-    const bound = rewrite(queries.description)
-    if (bound !== queries.description) {
-      return { parameters: { ...parameters, queries: { ...queries, description: bound } } }
-    }
-  }
-  return {}
 }
 
 /**
@@ -1157,18 +1142,6 @@ function fallbackOfficialDefinition(ctx, config) {
     presentCall: fallbackPresentSearchCall,
     presentResult: fallbackPresentSearchResult,
   }
-}
-
-/**
- * Transitional dual-host shim: DSH 0.3 replaced per-registration `when`
- * predicates with root tool registries. Old services expose
- * `executable()`/`resolve()` and `setExecutor()`; the registry-root service
- * exposes `setRoot()`/`include()`. The legacy branch goes away when the next
- * release drops 0.2.x support and narrows `engines.dsh` to `^0.3.0-rc.3`.
- */
-function usesRegistryRoots(tools) {
-  return tools !== null && typeof tools === 'object'
-    && (typeof tools.setRoot === 'function' || typeof tools.include === 'function')
 }
 
 /** Whether the Agent's selected tool root is the PTC program registry. */
@@ -1539,16 +1512,6 @@ function createAgentManager(options) {
     return executeSearch(args, exec, route, key, backend)
   }
 
-  const whenBackend = expected => activation => {
-    const state = store.get()
-    return state.enabled && backendFor(
-      activation?.modelSelection?.provider,
-      activation?.modelSelection?.model,
-      state.overrides,
-      config.excludeProviders,
-    ) === expected
-  }
-
   const backendOf = (agent, selection) => {
     const route = selection !== undefined && selection !== null ? routeValue(selection) : readAgentRoute(agent)
     return backendFor(route.provider, route.model, store.get().overrides, config.excludeProviders)
@@ -1560,11 +1523,9 @@ function createAgentManager(options) {
     const backend = backendOf(agent, selection)
     if (backend === undefined) return false
     const tools = agent.ctx.tools
-    const registryRoots = usesRegistryRoots(tools)
     let official = currentOfficialTool(agent)
     let fallback = false
     if ((official === undefined || official === null)
-      && registryRoots
       && (allowFallback || isPtcToolRoot(agent))) {
       official = fallbackOfficialDefinition(ctx, config)
       fallback = true
@@ -1578,15 +1539,10 @@ function createAgentManager(options) {
     }
     const disposers = []
     try {
-      if (registryRoots) {
-        // DSH 0.3 ignores the second argument; activation is handled by
-        // syncing the scoped registration on agent lifecycle/model changes.
-        disposers.push(tools.register(definition))
-      } else {
-        // Transitional legacy path for DSH 0.2.x; removed when 0.2.x support
-        // is dropped in the next release.
-        disposers.push(tools.register(definition, { when: whenBackend(backend) }))
-      }
+      // DSH 0.3 root-registry registration takes one argument; activation is
+      // handled by syncing the scoped registration on agent lifecycle/model
+      // changes.
+      disposers.push(tools.register(definition))
     } catch (error) {
       log(ctx, 'warn', `${TOOL_NAME}: per-agent registration failed: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -1600,8 +1556,7 @@ function createAgentManager(options) {
     const existing = entries.get(agent)
     const backend = backendOf(agent, selection)
     const managed = store.get().enabled && backend !== undefined
-    // The `when` predicate captures the backend it was installed for, so a
-    // backend switch rebuilds the registration instead of reusing it. A
+    // A backend switch rebuilds the registration instead of reusing it. A
     // changed official definition (schema, description, renderer) also needs
     // a fresh clone, because the replacement spreads the definition it saw.
     const officialChanged = existing !== undefined && managed && !existing.fallback

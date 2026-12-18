@@ -15,8 +15,8 @@
 
 ## Invariants
 
-- `web_fetch` is never replaced; `web_search` keeps the official tool name, schema, renderer and card. Only managed routes use the plugin implementation; unmanaged and excluded routes always use the official `web_search`. The query-bound rewrite handles both direct and compiled JSON Schema parameter shapes.
-- Tool registration detects the host contract as a transitional dual-host shim: legacy services (DSH 0.2.2-rc.5) get `register(tool, { when })`; root-registry hosts (DSH 0.3) get single-argument `register(tool)` plus lifecycle sync, and a compatible fallback definition when a PTC root or route readiness hides the official definition. That fallback keeps the same schema, renderer, card and text output and falls back to `ctx.web` only on the unmanaged/disabled edge. The legacy `{ when }` branch is removed by the next release that drops 0.2.x support; `engines.dsh` then narrows to `^0.3.0-rc.3`.
+- `web_fetch` is never replaced; `web_search` keeps the official tool name, schema, renderer and card. Only managed routes use the plugin implementation; unmanaged and excluded routes always use the official `web_search`. The query-bound rewrite operates on the compiled JSON Schema (`parameters.properties.queries`) produced by DSH 0.3 `defineTool`.
+- Tool registration uses the DSH 0.3 root-registry contract: single-argument `register(tool)` plus lifecycle sync, and a compatible fallback definition when a PTC root or route readiness hides the official definition. That fallback keeps the same schema, renderer, card and text output and falls back to `ctx.web` only on the unmanaged/disabled edge. DSH 0.2.x support and the legacy conditional `{ when }` path are removed.
 - No fallback path: any managed-route failure reports the error to the caller instead of delegating to official search or retrying with a different backend.
 - `excludeProviders` wins over explicit overrides; default routing is lower-cased prefix matching only (`gpt-` alpha, `deepseek-` deepseek).
 - Credentials are resolved only through the DSH credential store (`apiKeyEnv` reference); the plugin never reads `process.env` for the API key and never logs or stores the resolved key.
@@ -33,4 +33,5 @@
 - `test/lib.test.mjs` covers endpoint/body construction, alpha/deepseek parsing, rank interleaving, citation dedup, truncation, citations fallback, snippet limits, defaults and header behavior.
 - `test/agent.test.mjs` covers tool replacement, model routing, exclusion, fallback absence, companion integration/fallback, provider baseURL discovery, state wiring and tool description bounds.
 - `test/server.test.mjs`, `test/state.test.mjs`, `test/client.test.mjs` cover settings RPC admission/endpoint discovery, state read/write/corruption/legacy headers/serialized writes, and page registration.
+- `test/manifest.test.mjs` covers the declared DSH/Node.js support range.
 - Version or metadata changes also update `package.json`, README configuration/current-version text, `cordis.patch.yml`, `lib.js` `messagesUserAgent`, the default-UA assertion and the awesome entry.

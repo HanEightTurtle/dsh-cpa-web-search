@@ -6,8 +6,8 @@ The bundle registers the Host side (replacing the official `web_search` tool imp
 
 - reads the live provider/model catalog and the routed provider profile (`providers.<id>.baseURL` and `apiKeyEnv` in `llm-pi-ai`) through injected services rather than storing a second copy of connection details;
 - registers one tool under the official `web_search` name after resolving whether the orchestration/takeover is enabled and which provider/model pair is managed;
-- supports both DSH tool contracts as a transitional dual-host release: legacy `tools.register(tool, { when })` on 0.2.2-rc.5, and one-argument root-registry registration on 0.3.0-rc.3 synced on `agent/created`, `agent/status` running (before the first step captures tools), model-selection changes and `tools/change`; the legacy branch is removed by the next release once 0.2.x support is dropped;
-- under a 0.3 PTC root or when route readiness hides the official `web_search` definition, registers a compatible definition mirroring the shipped `dsh-tool-web` schema, renderer, card and text output, and uses `ctx.web` if the unmanaged/disabled fallback path calls it;
+- registers through the DSH 0.3 root-registry contract: one-argument `tools.register(tool)` synced on `agent/created`, `agent/status` running (before the first step captures tools), model-selection changes and `tools/change`;
+- under a PTC root or when route readiness hides the official `web_search` definition, registers a compatible definition mirroring the shipped `dsh-tool-web` schema, renderer, card and text output, and uses `ctx.web` if the unmanaged/disabled fallback path calls it;
 - never touches `web_fetch` or the official `web_search` implementation on unmanaged routes.
 
 ## Request pipeline

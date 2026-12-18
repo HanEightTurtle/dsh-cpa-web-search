@@ -11,8 +11,8 @@
 
 ## Current state and host baseline
 
-- Package version: `0.1.2` (`package.json`). Runtime code does not export a version.
-- DSH baseline: this release is a transitional dual-host release. `package.json` declares `engines.dsh = "^0.2.2-rc.5 || ^0.3.0-rc.3"`. It uses the host's legacy conditional `tools.register(tool, { when })` path on `0.2.2-rc.5` and the root-registry single-argument registration path on `0.3.0-rc.3`, including a compatible `web_search` definition when a PTC root or route readiness hides the official definition. Node.js minimum follows the host (`>=24.9.0` on 0.2.2-rc.5; `^24.22.3 || >=26.13.1` on 0.3.0-rc.3). The next release after this transition drops `0.2.x` support, removes the legacy `{ when }` registration path and its tests/docs, sets `engines.dsh` to `^0.3.0-rc.3`, and raises the Node.js floor to the 0.3 host minimum.
+- Package version: `0.2.0` (`package.json`). Runtime code does not export a version.
+- DSH baseline: requires DSH `^0.3.0-rc.3` and Node.js `^24.22.3 || >=26.13.1` (`package.json` `engines.dsh`/`engines.node`). It uses the root-registry single-argument `tools.register(tool)` path synced on agent lifecycle/model changes, including a compatible `web_search` definition when a PTC root or route readiness hides the official definition. DSH 0.2.x support, the legacy conditional `{ when }` registration path and the direct (uncompiled) parameter shape are removed.
 - Optional companion: `dsh-plugin-plain-session-id >=0.3.3` is an optional peer, recommended for `alpha` but not required. The plugin works without it and sends the stored DSH session id in that case.
 - Published on npm with tag-triggered CI (`publish.yml`, trusted publishing / OIDC, provenance); no npm token in the repository or Actions secrets.
 

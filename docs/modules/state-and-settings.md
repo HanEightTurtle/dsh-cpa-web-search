@@ -31,7 +31,7 @@ This module covers the persistent state document, its validation, the settings R
 
 - Install from Plugins → Add plugin or a pinned Git spec (`github:HanEightTurtle/dsh-cpa-web-search#<40-char-commit>`); npm install gives version lists. The plugin does not install the companion.
 - Version lives in `package.json`; when changing version, sync `lib.js` `DEFAULT_CONFIG.messagesUserAgent`, `cordis.patch.yml` `messagesUserAgent`, the `test/lib.test.mjs` default-UA assertion, README configuration table, package metadata/anonymous entry.
-- DSH compatibility lives in `package.json` `engines.dsh`: `^0.2.2-rc.5 || ^0.3.0-rc.3` for this transitional release. The next release drops 0.2.x, narrows the range to `^0.3.0-rc.3`, raises the Node.js floor to the 0.3 host minimum, and removes the legacy `{ when }` registration branch and its docs/tests.
+- DSH compatibility lives in `package.json` `engines.dsh`/`engines.node`: DSH `^0.3.0-rc.3`, Node.js `^24.22.3 || >=26.13.1`. DSH 0.2.x and the legacy conditional `{ when }` registration path are no longer supported.
 - Release is tag-triggered (`vX.Y.Z`): workflow verifies tag vs `package.json`, skips already-published versions, publishes through npm trusted publishing (OIDC, provenance). The first publish of a new package name must be done manually with a temporary granular token because a trusted publisher can only be bound to an existing package; after binding, do not re-run the tag workflow for the manual version.
 
 ## Verification

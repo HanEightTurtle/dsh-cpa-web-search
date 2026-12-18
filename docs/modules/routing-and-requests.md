@@ -6,12 +6,12 @@ This module defines how managed provider/model pairs are classified, how each ba
 
 ## Routing and configuration
 
-- DSH support is declared in `package.json` `engines.dsh`: this transitional release accepts `^0.2.2-rc.5 || ^0.3.0-rc.3`; the next release narrows it to `^0.3.0-rc.3` and removes the legacy 0.2.x tool-registration path.
+- DSH support is declared in `package.json` `engines.dsh`: `^0.3.0-rc.3` (Node.js `^24.22.3 || >=26.13.1`). DSH 0.2.x is no longer supported.
 
 - Model prefixes: `gpt-*` → `alpha`, `deepseek-*` → `deepseek`, anything else stays unmanaged (official `web_search`). Classification is lower-cased and trimmed.
 - `excludeProviders` defaults to `deepseek-official`, `deepseek-account` and always wins, even over an explicit override. `excludeProviders: []` disables the filter.
 - `overrides` is `{ provider: { model: "alpha" | "deepseek" } }`; "follow default" removes an override. The same model id on two providers can route differently.
-- The model-visible tool description's query range is rewritten from the official `1–10` to the configured `maxQueries` bound. Both the direct parameter shape and the compiled JSON Schema shape (`parameters.properties.queries`) produced by `defineTool` are recognized.
+- The model-visible tool description's query range is rewritten from the official `1–10` to the configured `maxQueries` bound in the compiled JSON Schema shape (`parameters.properties.queries`) produced by `defineTool`.
 - Full field table and defaults: see [README.md 的 Configuration](../../README.md#configuration). Key defaults: `enabled: false`, `baseURL: ""` (read provider profile), `apiKeyEnv: CPA_API_KEY`, `headers` = Codex UA + `codex-tui` originator, `maxResults: 15`, `maxQueries: 5`, `messagesMaxTokens: 8192`, `messagesMaxUses: 5`, `responseLength: short`, timeouts 60s (`alpha`) / 90s (`deepseek`). `dataPath` resolves through `dshHomePath()`, `DSH_HOME`, `~/.dsh`; a function is called rather than treated as a string.
 
 ## Alpha backend

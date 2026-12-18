@@ -62,7 +62,17 @@ function officialDefinition() {
     definition: {
       name: 'web_search',
       description: 'official web search',
-      parameters: { queries: { type: 'array', required: true, items: { type: 'string' } } },
+      parameters: {
+        type: 'object',
+        properties: {
+          queries: {
+            type: 'array',
+            description: '1–10 search queries; their results are merged.',
+            items: { type: 'string' },
+          },
+        },
+        required: ['queries'],
+      },
       output: {
         schema: {
           type: 'object',
@@ -170,12 +180,15 @@ function createAgent(options = {}) {
     },
     ctx: {
       tools: {
+        setRoot() {},
+        include() {},
         get(name) {
           if (name === 'web_search') return official
           return undefined
         },
-        register(definition, registrationOptions) {
-          const record = { definition, options: registrationOptions, disposed: false }
+        register(definition) {
+          if (arguments.length > 1) throw new Error('DSH 0.3 tools.register accepts one argument')
+          const record = { definition, disposed: false, argumentCount: arguments.length }
           registrations.push(record)
           return () => {
             record.disposed = true
@@ -399,13 +412,13 @@ test('the registered tool advertises the query bound the plugin enforces', async
   const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
   const ctx = createCtx()
   const official = officialDefinition()
-  official.definition.parameters.queries.description = '1–10 search queries; their results are merged.'
+  official.definition.parameters.properties.queries.description = '1–10 search queries; their results are merged.'
   const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
   applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
 
   const record = fake.registrations[0]
-  assert.equal(record.definition.parameters.queries.description, '1–5 search queries; their results are merged.')
+  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
   // The clone still shares the official output schema and renderer.
   assert.equal(record.definition.output, official.definition.output)
   // And the enforced bound matches what is advertised.
@@ -578,11 +591,11 @@ test('an explicit maxQueries override is advertised and enforced', () => {
   const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
   const ctx = createCtx()
   const official = officialDefinition()
-  official.definition.parameters.queries.description = '1–10 search queries; their results are merged.'
+  official.definition.parameters.properties.queries.description = '1–10 search queries; their results are merged.'
   const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
   applyWith(ctx, { ...CONFIG, maxQueries: 10 }, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations[0].definition.parameters.queries.description, '1–10 search queries; their results are merged.')
+  assert.equal(fake.registrations[0].definition.parameters.properties.queries.description, '1–10 search queries; their results are merged.')
 })
 
 test('gpt-* defaults to alpha and replaces only web_search', async () => {
@@ -598,9 +611,7 @@ test('gpt-* defaults to alpha and replaces only web_search', async () => {
   const searchRecord = fake.registrations[0]
   assert.notEqual(searchRecord.definition, official.definition)
   assert.equal(searchRecord.definition.output, official.definition.output)
-  assert.equal(searchRecord.options.when({ modelSelection: { provider: 'cpa', model: 'gpt-example-large' } }), true)
-  assert.equal(searchRecord.options.when({ modelSelection: { provider: 'cpa', model: 'deepseek-flash' } }), false)
-  assert.equal(searchRecord.options.when({ modelSelection: { provider: 'cpa', model: 'claude-3' } }), false)
+  assert.equal(searchRecord.argumentCount, 1)
 
   const value = await searchRecord.definition.execute({ queries: ['query'] }, {
     agent: {
@@ -635,9 +646,7 @@ test('deepseek-* defaults to DeepSeek official search; web_fetch is never replac
 
   assert.deepEqual(fake.registrations.map(record => record.definition.name), ['web_search'])
   const record = fake.registrations[0]
-  assert.equal(record.options.when({ modelSelection: { provider: 'cpa', model: 'deepseek-flash' } }), true)
-  assert.equal(record.options.when({ modelSelection: { provider: 'cpa', model: 'gpt-example-large' } }), false)
-  assert.equal(record.options.when({ modelSelection: { provider: 'cpa', model: 'claude-3' } }), false)
+  assert.equal(record.argumentCount, 1)
 
   const value = await record.definition.execute({ queries: ['query'] }, {
     agent: {

@@ -127,31 +127,6 @@ test('withQueryBound rewrites only the advertised query range', () => {
   const official = {
     name: 'web_search',
     parameters: {
-      queries: {
-        type: 'array',
-        required: true,
-        items: { type: 'string' },
-        description: '1–10 search queries; their results are merged.',
-      },
-    },
-  }
-  assert.equal(
-    withQueryBound(official, 5).parameters.queries.description,
-    '1–5 search queries; their results are merged.',
-  )
-  // The rest of the parameter definition is preserved.
-  assert.equal(withQueryBound(official, 5).parameters.queries.type, 'array')
-  assert.equal(withQueryBound(official, 5).parameters.queries.required, true)
-  // Nothing to rewrite: the definition is left untouched.
-  assert.deepEqual(withQueryBound(official, 10), {})
-  assert.deepEqual(withQueryBound({ parameters: { queries: { description: 'other' } } }, 5), {})
-  assert.deepEqual(withQueryBound({}, 5), {})
-})
-
-test('withQueryBound supports compiled JSON Schema parameters from defineTool', () => {
-  const official = {
-    name: 'web_search',
-    parameters: {
       type: 'object',
       properties: {
         queries: {
@@ -168,11 +143,17 @@ test('withQueryBound supports compiled JSON Schema parameters from defineTool', 
     bounded.parameters.properties.queries.description,
     '1–5 search queries; their results are merged.',
   )
+  // The rest of the parameter definition is preserved.
   assert.equal(bounded.parameters.properties.queries.type, 'array')
   assert.deepEqual(bounded.parameters.properties.queries.items, { type: 'string' })
   assert.equal(bounded.parameters.type, 'object')
   assert.deepEqual(bounded.parameters.required, ['queries'])
+  // Nothing to rewrite: the definition is left untouched.
   assert.deepEqual(withQueryBound(official, 10), {})
+  assert.deepEqual(withQueryBound({ parameters: { properties: { queries: { description: 'other' } } } }, 5), {})
+  // The removed DSH 0.2.x direct parameter shape is not rewritten.
+  assert.deepEqual(withQueryBound({ parameters: { queries: { description: '1–10 x' } } }, 5), {})
+  assert.deepEqual(withQueryBound({}, 5), {})
 })
 
 test('resolveConfig reads overrides and has no legacy route or mode fields', () => {
@@ -201,7 +182,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
   assert.equal('sessionIdMode' in config, false)
   assert.equal('forkLineagePath' in config, false)
   assert.equal('defaultHeaders' in config, false)
-  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.1.2')
+  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.2.0')
   // Empty means the routed provider's own profile supplies the endpoint.
   assert.equal(config.baseURL, '')
   assert.equal(resolveConfig({ baseURL: '' }).baseURL, '')
@@ -214,7 +195,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
 
 test('resolveConfig rejects a messagesUserAgent carrying header-breaking characters', () => {
   assert.throws(
-    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.1.2\r\nX-Injected: 1' }),
+    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.2.0\r\nX-Injected: 1' }),
     /messagesUserAgent is invalid/,
   )
   // The empty string stays valid: it suppresses the header.
