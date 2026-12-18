@@ -3,7 +3,7 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { BACKENDS, BUILTIN_HEADERS, HEADER_NAMES, LEGACY_HEADER_NAMES } from './defaults.js'
+import { BACKENDS, BUILTIN_HEADERS, HEADER_NAMES } from './defaults.js'
 
 const STATE_VERSION = 1
 const MAX_PROVIDERS = 200
@@ -12,7 +12,6 @@ const MAX_ID = 512
 const MAX_HEADER_VALUE = 8192
 
 const HEADER_BY_LOWER = new Map(HEADER_NAMES.map(name => [name.toLowerCase(), name]))
-const LEGACY_HEADER_SET = new Set(LEGACY_HEADER_NAMES.map(name => name.toLowerCase()))
 const BACKEND_SET = new Set(BACKENDS)
 
 function canonicalBackend(value) {
@@ -81,9 +80,6 @@ export function normalizeHeaders(raw) {
     const lower = String(rawName).toLowerCase()
     const name = HEADER_BY_LOWER.get(lower)
     if (name === undefined) {
-      // A header an earlier build exposed is dropped, not rejected: an old
-      // state file must stay readable after the option is removed.
-      if (LEGACY_HEADER_SET.has(lower)) continue
       throw new Error(`header ${rawName} is not configurable`)
     }
     if (typeof rawValue !== 'string') throw new Error(`header ${name} must be a string`)

@@ -11,7 +11,7 @@ This module defines how managed provider/model pairs are classified, how each ba
 - Model prefixes: `gpt-*` → `alpha`, `deepseek-*` → `deepseek`, anything else stays unmanaged (official `web_search`). Classification is lower-cased and trimmed.
 - `excludeProviders` defaults to `deepseek-official`, `deepseek-account` and always wins, even over an explicit override. `excludeProviders: []` disables the filter.
 - `overrides` is `{ provider: { model: "alpha" | "deepseek" } }`; "follow default" removes an override. The same model id on two providers can route differently.
-- The model-visible tool description's query range is rewritten from the official `1–10` to the configured `maxQueries` bound in the compiled JSON Schema shape (`parameters.properties.queries`) produced by `defineTool`.
+- The model-visible `web_search` definition is built once per configuration with the configured `maxQueries` bound in `parameters.properties.queries.description`.
 - Full field table and defaults: see [README.md 的 Configuration](../../README.md#configuration). Key defaults: `enabled: false`, `baseURL: ""` (read provider profile), `apiKeyEnv: CPA_API_KEY`, `headers` = Codex UA + `codex-tui` originator, `maxResults: 15`, `maxQueries: 5`, `messagesMaxTokens: 8192`, `messagesMaxUses: 5`, `responseLength: short`, timeouts 60s (`alpha`) / 90s (`deepseek`). `dataPath` resolves through `dshHomePath()`, `DSH_HOME`, `~/.dsh`; a function is called rather than treated as a string.
 
 ## Alpha backend
@@ -20,6 +20,13 @@ This module defines how managed provider/model pairs are classified, how each ba
 - Body: `{ id: provider-facing session id, model, input: [message with the latest direct human prompt], commands: { search_query: [{q}, ...], response_length }, settings: { allowed_callers: ["direct"], external_web_access: true }, max_output_tokens }`. When no direct human message is available, the queries themselves become the input text and metadata is omitted. `turn_id` is deterministic from session id and turn number; `create_time` is seconds from the message timestamp. Synthetic user-role context notices are skipped.
 - Response: read `results[]`, normalize `url`/`title`/`snippet`/`publishedAt`, deduplicate by URL, cap at `maxResults`; dropped sources set `truncated`.
 - Session id: with an active companion, follows its prefix/lineage rules; without, sends the stored DSH session id.
+
+## Tool registration and guidance
+
+- A managed Agent receives one `web_search` definition in its own tool scope (`agent.ctx.tools.register`) that mirrors the DSH 0.3 `dsh-tool-web` contract: same name, parameter schema, output schema, renderer, presentation metadata, `web` card and `host: 'independent'`. The definition carries `timeoutMs` for the timeout policy and `isConcurrencySafe`.
+- The route, overrides and persisted state are read per call, so a switch between two managed routes keeps the same definition and registration; only entering or leaving management (or toggling `enabled`) adds or removes it.
+- The Agent-scoped `tool:web_search` guidance section mirrors the official search-only/fetch-aware wording based on whether `web_fetch` is actually offered to the Agent. It shadows the official section only while the managed registration exists.
+- An unmanaged/disabled stale call (a step that captured the definition before the route or state changed) delegates to `ctx.web.search`; managed-route failures still never fall back.
 
 ## DeepSeek backend
 
@@ -39,5 +46,5 @@ This module defines how managed provider/model pairs are classified, how each ba
 ## Verification
 
 - `test/lib.test.mjs` covers endpoint construction, request bodies, alpha/deepseek parsing, rank interleaving, citation-anchor deduplication, truncation, citation fallback, snippet limits and default values.
-- `test/agent.test.mjs` covers tool replacement, model changes, absence of fallback and companion integration.
+- `test/agent.test.mjs` covers scoped tool registration and guidance, model/route/state changes, absence of fallback and companion integration.
 - Changing routing, defaults, headers or parsing updates this file, [project.md](../project.md) if cost/behavior defaults change, [README.md](../../README.md) configuration table and tests.

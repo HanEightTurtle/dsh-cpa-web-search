@@ -26,9 +26,11 @@ Current state, architecture, module and code constraints are in [docs/README.md]
 ## Requirements
 
 - DSH `^0.3.0-rc.3` (`engines.dsh`) and its Node.js minimum
-  `^24.22.3 || >=26.13.1` (`engines.node`). The plugin keeps the official
-  `web_search` name, schema, renderer and card, and uses a compatible built-in
-  definition when a PTC root or route readiness hides the official definition.
+  `^24.22.3 || >=26.13.1` (`engines.node`). On a managed Agent the plugin
+  registers one canonical `web_search` definition in that Agent's scoped tool
+  registry, keeping the official name, schema, renderer, card and output value,
+  and registers the matching Agent-scoped prompt guidance even when DSH
+  withholds the official tool because its own search provider is not ready.
 - A reachable CPA instance. The endpoint is read from the routed provider's own
   profile: the same `providers.<id>.baseURL` that DSH's web settings write for
   the CPA route under `llm-pi-ai`. The plugin keeps no second copy, so changing
@@ -146,9 +148,11 @@ are per provider and model, so the same model id on two providers can be routed
 differently. An override may be `alpha` or `deepseek`; "follow default" removes
 it and restores the prefix rule.
 
-The tool description's query bound is rewritten to the configured `maxQueries`,
-so the model does not read the official `1–10` wording and then get rejected at
-the plugin's lower limit.
+The model-facing tool is built with the configured `maxQueries` bound, so the
+model does not read the official `1–10` wording and then get rejected at the
+plugin's lower limit. The route, overrides and saved state are resolved per
+call; switching between two managed routes keeps the same tool definition and
+registration.
 
 ## Configuration
 
@@ -174,7 +178,7 @@ the plugin's lower limit.
 | `messagesTimeoutMs` | `90000` | `deepseek` request timeout |
 | `messagesMaxTokens` | `8192` | `deepseek` `max_tokens`; a ceiling, not a target |
 | `messagesMaxUses` | `5` | floor for the native `max_uses`; the request sends `max(this, query count)` |
-| `messagesUserAgent` | `dsh-cpa-web-search/0.2.0` | `deepseek` `User-Agent`; an empty string suppresses it |
+| `messagesUserAgent` | `dsh-cpa-web-search/0.2.1` | `deepseek` `User-Agent`; an empty string suppresses it |
 | `messagesAnthropicVersion` | `2023-06-01` | `anthropic-version` |
 | `dataPath` | `$DSH_HOME/storages/cpa-web-search/state.json` | state file; set an absolute path only to override it |
 
@@ -278,10 +282,10 @@ the request instead of being parsed.
 ## Settings page and state
 
 The page is served with the rest of the bundle and talks to the Host through
-`/cpa-web-search-rpc` using the DSH connection RPC envelope and owner
-admission. If the Host's Connection context cannot reach `webServer`, the plugin
-registers the same path directly on the web server with the same envelope and
-admission check. Only an explicit save writes the state file.
+`/cpa-web-search-rpc`, registered only with the DSH 0.3 `connection.rpc.handle`
+channel. DSH Connection owns transport, authentication and the RPC envelope,
+and the handler still requires an owner peer. Only an explicit save writes the
+state file.
 
 The page also shows the CPA endpoint every provider would actually call, with
 its source: `from the DSH provider settings` when the routed profile supplies
@@ -318,15 +322,15 @@ The state file is written atomically with mode `0600`:
 }
 ```
 
-Only `version: 1` is accepted. `overrides` stores manual choices only; an
+Only `version: 1` and the two configured header names (`User-Agent`,
+`Originator`) are accepted. `overrides` stores manual choices only; an
 unlisted pair follows the prefix rule. Once `headers` contains a field it is
 explicit and takes precedence over the built-in default for that field, so
 after an upgrade either use **Restore default** on the page or update the file
-by hand. A stored document that omits a header field (for example one saved
-before `headers` existed) falls back to the configured/built-in default for
-that field; an explicit empty string still suppresses that header. Saving from
-the page persists the resolved header map, so the live result and a later read
-after restart agree.
+by hand. A stored document that omits a header field falls back to the
+configured/built-in default for that field; an explicit empty string still
+suppresses that header. Saving from the page persists the resolved header map,
+so the live result and a later read after restart agree.
 
 A corrupt state file keeps the configuration seed and reports the read error on
 the page. Concurrent saves are serialized, so the last requested save wins
@@ -343,7 +347,7 @@ that depend on Codex's `web.run` session state are not available:
 | `open` | yes | no | a lone `open` only returns page text, which official `web_fetch` already does |
 | `find`, `click` | yes | no | they need `open`'s `ref_id`; DSH has no model-visible parameter or channel for the chain |
 | `screenshot`, `image_query` | yes | no | DSH tool results have no inline-image channel |
-| `domains`, `recency`, `lineno` | yes | no | the official `{queries}` schema is cloned and cannot gain visible parameters |
+| `domains`, `recency`, `lineno` | yes | no | the official `{queries}` schema is fixed and cannot gain visible parameters |
 | `ref_id` round-trip | yes | no | it exists to feed `open`/`find`/`click`; the official schema forbids extra fields |
 
 `web_fetch` stays official on every route. It returns the whole page as text
@@ -359,15 +363,17 @@ npm run check   # syntax checks plus node --test
 npm test
 ```
 
-The suite covers endpoint construction, request bodies, alpha and deepseek
-response parsing, rank interleaving, citation-anchor deduplication, truncation,
-citation fallback, snippet limits, credential resolution, default and override
-routing, provider exclusion, alpha turn semantics, the `web_fetch` guarantee,
-backend rebuilds, absence of fallback, model changes, the optional companion and
-its raw-id fallback, companion readiness reporting, companion error propagation,
-provider-profile `baseURL` discovery and its page annotation, state
-read/write/corruption recovery, serialized
-saves, RPC admission, and client page registration.
+The suite covers endpoint construction, canonical tool schema/renderer/card,
+request bodies, alpha and deepseek response parsing, rank interleaving,
+citation-anchor deduplication, truncation, citation fallback, snippet limits,
+credential resolution, default and override routing, provider exclusion, alpha
+turn semantics, the `web_fetch` guarantee, scoped registration and guidance
+lifetime, stable definition identity across managed switches, stale-call
+official fallback, absence of fallback on managed routes, model/route/state
+changes, the optional companion and its raw-id fallback, companion readiness
+reporting, companion error propagation, provider-profile `baseURL` discovery
+and its page annotation, state read/write/corruption recovery, serialized
+saves, Connection RPC admission, and client page registration.
 
 ## License
 

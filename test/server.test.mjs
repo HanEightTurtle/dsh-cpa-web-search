@@ -1,5 +1,4 @@
 import test from 'node:test'
-import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { buildCatalog, registerSettingsRoute, RPC_PATH } from '../server.js'
 
@@ -25,9 +24,8 @@ function createRpcContext() {
   let handler
   const ctx = {
     inject(services, callback) {
-      assert.deepEqual(services, ['connection', 'webServer'])
+      assert.deepEqual(services, ['connection'])
       callback({
-        webServer: { register: () => () => {} },
         connection: {
           rpc: {
             handle(channel, routeHandler) {
@@ -321,27 +319,22 @@ test('RPC save returns a bad-request when settings are invalid', async () => {
   assert.match(result.error.message, /enabled must be a boolean/)
 })
 
-function createDirectContext(peer = { principal: { kind: 'owner' } }) {
-  let route
+test('registerSettingsRoute only uses the Connection RPC channel and skips when it is missing', () => {
+  let injectCount = 0
+  let handleCalls = 0
   const ctx = {
     inject(services, callback) {
-      assert.deepEqual(services, ['connection', 'webServer'])
+      injectCount += 1
+      assert.deepEqual(services, ['connection'])
       callback({
-        webServer: {
-          register(candidate) {
-            route = candidate
-            return () => { route = undefined }
-          },
-        },
         connection: {
-          // Hosts whose Connection context cannot reach webServer throw here.
           rpc: {
-            handle() {
-              throw new Error('cannot get property "webServer" without inject')
+            handle(channel, handler) {
+              handleCalls += 1
+              assert.equal(channel, RPC_PATH)
+              assert.equal(typeof handler, 'function')
+              return () => {}
             },
-          },
-          admit() {
-            return { peer }
           },
         },
         effect(callback) {
@@ -351,151 +344,18 @@ function createDirectContext(peer = { principal: { kind: 'owner' } }) {
     },
     logger: { warn() {}, error() {} },
   }
-  return { ctx, route: () => route }
-}
+  registerSettingsRoute(ctx, createStore(), {}, { buildCatalog: async () => ({ providers: [] }) })
+  assert.equal(injectCount, 1)
+  assert.equal(handleCalls, 1)
 
-function createExchange({ url = `${RPC_PATH}/load`, method = 'POST', contentType = 'application/json', query } = {}) {
-  const req = new EventEmitter()
-  req.url = query ?? url
-  req.method = method
-  req.headers = { 'content-type': contentType }
-  req.destroy = () => {}
-  let resumed = false
-  req.resume = () => {
-    resumed = true
-  }
-  const response = { status: 0, headers: {}, body: '' }
-  const res = {
-    writeHead(status, headers) {
-      response.status = status
-      Object.assign(response.headers, headers ?? {})
+  let warned = ''
+  const missingCtx = {
+    inject(services, callback) {
+      assert.deepEqual(services, ['connection'])
+      callback({ connection: {} })
     },
-    end(chunk) {
-      response.body = chunk ?? ''
-      req.emit('done')
-    },
+    logger: { warn(message) { warned = message }, error() {} },
   }
-  return {
-    req,
-    res,
-    response,
-    resumed: () => resumed,
-    send: payload => {
-      req.emit('data', Buffer.isBuffer(payload)
-        ? payload
-        : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload)))
-      req.emit('end')
-    },
-  }
-}
-
-test('the direct route answers the client envelope when the Connection channel is unusable', async () => {
-  const store = createStore({ enabled: true })
-  const { ctx, route } = createDirectContext()
-  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [{ id: 'cpa', models: [] }] }) })
-  assert.equal(route().kind, 'prefix')
-  assert.equal(route().path, RPC_PATH)
-
-  const exchange = createExchange()
-  const done = new Promise(resolve => exchange.req.once('done', resolve))
-  const call = route().handler(exchange.req, exchange.res)
-  exchange.send({ type: 'client-request', rpcId: 'rpc-1', method: 'load', payload: {} })
-  await done
-  await call
-  assert.equal(exchange.response.status, 200)
-  const envelope = JSON.parse(exchange.response.body)
-  assert.equal(envelope.type, 'server-response')
-  assert.equal(envelope.rpcId, 'rpc-1')
-  assert.equal(envelope.result.ok, true)
-  assert.equal(envelope.result.value.settings.enabled, true)
-  assert.deepEqual(envelope.result.value.catalog, [{ id: 'cpa', models: [] }])
-})
-
-test('the direct route rejects a non-owner peer and an unknown method', async () => {
-  const store = createStore()
-  const { ctx, route } = createDirectContext({ principal: { kind: 'viewer' } })
-  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
-
-  const denied = createExchange()
-  const deniedDone = new Promise(resolve => denied.req.once('done', resolve))
-  const denial = route().handler(denied.req, denied.res)
-  await deniedDone
-  await denial
-  assert.equal(denied.response.status, 403)
-
-  const owned = createDirectContext()
-  registerSettingsRoute(owned.ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
-  const unknown = createExchange({ url: `${RPC_PATH}/other` })
-  const unknownDone = new Promise(resolve => unknown.req.once('done', resolve))
-  const call = owned.route().handler(unknown.req, unknown.res)
-  unknown.send({ type: 'client-request', rpcId: 'rpc-2', method: 'load', payload: {} })
-  await unknownDone
-  await call
-  const envelope = JSON.parse(unknown.response.body)
-  assert.equal(envelope.result.ok, false)
-  assert.equal(envelope.result.error.code, 'gateway/bad-request')
-})
-
-test('the direct route validates the media type, body, and envelope', async () => {
-  const store = createStore()
-  const { ctx, route } = createDirectContext()
-  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
-
-  const wrongType = createExchange({ contentType: 'text/plain' })
-  const wrongTypeDone = new Promise(resolve => wrongType.req.once('done', resolve))
-  const wrongTypeCall = route().handler(wrongType.req, wrongType.res)
-  await wrongTypeDone
-  await wrongTypeCall
-  assert.equal(wrongType.response.status, 415)
-
-  const malformed = createExchange()
-  const malformedDone = new Promise(resolve => malformed.req.once('done', resolve))
-  const malformedCall = route().handler(malformed.req, malformed.res)
-  malformed.send('not json')
-  await malformedDone
-  await malformedCall
-  assert.equal(malformed.response.status, 400)
-
-  const invalidEnvelope = createExchange()
-  const invalidDone = new Promise(resolve => invalidEnvelope.req.once('done', resolve))
-  const invalidCall = route().handler(invalidEnvelope.req, invalidEnvelope.res)
-  invalidEnvelope.send({ type: 'client-request', rpcId: 'rpc-3', payload: {} })
-  await invalidDone
-  await invalidCall
-  assert.equal(invalidEnvelope.response.status, 200)
-  const envelope = JSON.parse(invalidEnvelope.response.body)
-  assert.equal(envelope.type, 'server-response')
-  assert.equal(envelope.rpcId, 'rpc-3')
-  assert.equal(envelope.result.ok, false)
-  assert.equal(envelope.result.error.code, 'gateway/bad-request')
-})
-
-test('the direct route answers an oversized body with 413 and drains it', async () => {
-  const store = createStore()
-  const { ctx, route } = createDirectContext()
-  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
-
-  const oversized = createExchange()
-  const done = new Promise(resolve => oversized.req.once('done', resolve))
-  const call = route().handler(oversized.req, oversized.res)
-  oversized.send(Buffer.alloc(1024 * 1024 + 1, 0x61))
-  await done
-  await call
-  assert.equal(oversized.response.status, 413)
-  assert.equal(oversized.response.headers.connection, 'close')
-  assert.match(oversized.response.body, /too large/)
-  assert.equal(oversized.resumed(), true)
-})
-
-test('the direct route stops quietly when the client aborts the request', async () => {
-  const store = createStore()
-  const { ctx, route } = createDirectContext()
-  registerSettingsRoute(ctx, store, {}, { buildCatalog: async () => ({ providers: [] }) })
-
-  const aborted = createExchange()
-  const call = route().handler(aborted.req, aborted.res)
-  aborted.req.emit('aborted')
-  await call
-  assert.equal(aborted.response.status, 0)
-  assert.equal(aborted.response.body, '')
+  registerSettingsRoute(missingCtx, createStore(), {})
+  assert.match(warned, /connection RPC is missing/)
 })

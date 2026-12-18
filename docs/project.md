@@ -11,8 +11,8 @@
 
 ## Current state and host baseline
 
-- Package version: `0.2.0` (`package.json`). Runtime code does not export a version.
-- DSH baseline: requires DSH `^0.3.0-rc.3` and Node.js `^24.22.3 || >=26.13.1` (`package.json` `engines.dsh`/`engines.node`). It uses the root-registry single-argument `tools.register(tool)` path synced on agent lifecycle/model changes, including a compatible `web_search` definition when a PTC root or route readiness hides the official definition. DSH 0.2.x support, the legacy conditional `{ when }` registration path and the direct (uncompiled) parameter shape are removed.
+- Package version: `0.2.1` (`package.json`). Runtime code does not export a version.
+- DSH baseline: requires DSH `^0.3.0-rc.3` and Node.js `^24.22.3 || >=26.13.1` (`package.json` `engines.dsh`/`engines.node`). It registers one canonical DSH 0.3 `web_search` `ToolDefinition` in each managed Agent's scoped registry (`agent.ctx.tools.register(tool)`) together with an agent-scoped `tool:web_search` guidance section; route, overrides and state are resolved per call. It no longer clones the official definition or resyncs on `tools/change`. DSH 0.2.x support and legacy registration paths are removed.
 - Optional companion: `dsh-plugin-plain-session-id >=0.3.3` is an optional peer, recommended for `alpha` but not required. The plugin works without it and sends the stored DSH session id in that case.
 - Published on npm with tag-triggered CI (`publish.yml`, trusted publishing / OIDC, provenance); no npm token in the repository or Actions secrets.
 
@@ -22,13 +22,13 @@
 
 - Managed routes are classified per provider/model from the live DSH catalog by model-id prefix (`gpt-*` → `alpha`, `deepseek-*` → `deepseek`); the settings page can override any registered pair. DSH first-party DeepSeek routes (`deepseek-official`, `deepseek-account`) are excluded from both routing and the settings page.
 - Managed routes never fall back to the official search. A missing credential, missing session id, HTTP error, invalid JSON, upstream error or empty response is reported to the caller.
-- The tool keeps the official `web_search` name, schema, renderer and card. The tool description's query bound is rewritten to the configured `maxQueries`.
+- The tool keeps the official `web_search` name, schema, renderer, card and output value. Its definition is built with the configured `maxQueries` bound, and its guidance section mirrors the official fetch-aware guidance.
 - Credentials live in the DSH credential store and are resolved through the `apiKeyEnv` reference; the plugin never reads the process environment for keys.
 - `alpha` identity header defaults mirror the Codex snapshot in `../cpa-plugins-custom-header/native_defaults.go` (`codexDefaultUA`/`codexDefaultOriginator`); an explicit `headers` block or saved state value takes precedence, and an empty string suppresses a header.
 - `maxQueries` defaults to 5 (upper bound 10, the official `searchMaxQueries` contract), `messagesMaxTokens` to 8192, `maxResults` to 15. These are cost-related defaults measured against real input/output token use and must not be changed without re-checking the notes in `lib.js`/README.
 - Multi-query `deepseek` results are merged by rank (first item of every block, then second, ...) to match DSH's official `mergeSearchResults`; URL deduplication ignores trailing `#<n>` citation anchors but keeps query strings. `truncated` is true when sources are dropped or the response ends with `stop_reason: "max_tokens"`.
 - `deepseek` sends the key as both `x-api-key` and `Authorization: Bearer`; response bodies are capped at 4 MiB.
-- State only accepts `version: 1`; no legacy migration. A corrupt state file keeps the configuration seed and reports the read error on the page. Concurrent saves are serialized.
+- State only accepts `version: 1` and the two configured header names; no legacy migration. A corrupt state file keeps the configuration seed and reports the read error on the page. Concurrent saves are serialized.
 
 ### Data and safety
 
@@ -50,7 +50,7 @@ Project flows are split into the main flow (trunk), special cases (branches) and
 ### Main flow
 
 1. **Change and verify.** Confirm the owning documentation level and the affected DSH/CPA contract. Update tests and docs in the same change. Run `npm run check` (syntax checks + `node --test test/*.test.mjs`) locally; all tests stay offline with injected fake `fetch`. For the settings page, verify load/save behavior through `test/server.test.mjs` and `test/client.test.mjs`.
-2. **Version and publish.** Runtime defaults and docs that mention the package version (`messagesUserAgent`, README) change together; manifest metadata and the awesome entry are checked by `scripts/check-manifest.mjs`. Publishing is tag-driven: `git tag -a vX.Y.Z -m 'X.Y.Z'` and push `main` + tag; CI checks the tag matches `package.json`, skips already-published versions and publishes through trusted publishing. Tag/package disagreement fails the workflow; do not re-tag a published version.
+2. **Version and publish.** Runtime defaults and docs that mention the package version (`messagesUserAgent`, README) change together and are covered by `test/lib.test.mjs`; manifest metadata is covered by `test/manifest.test.mjs`, and the awesome entry in `contrib/awesome-dsh-plugin/` is updated by hand when repository metadata changes. Publishing is tag-driven: `git tag -a vX.Y.Z -m 'X.Y.Z'` and push `main` + tag; CI checks the tag matches `package.json`, skips already-published versions and publishes through trusted publishing. Tag/package disagreement fails the workflow; do not re-tag a published version.
 3. **Problem handling.** Existing flows handle known failures by their module rules. Anything neither the main flow nor a special case explains: preserve the state file and reproduction evidence, record a de-identified entry in the issue bucket without retrying uncertain mutations, and fix the owning level plus regression tests before closing the entry.
 
 ### Special cases
@@ -61,7 +61,6 @@ Project flows are split into the main flow (trunk), special cases (branches) and
 | Provider profile lacks a readable `baseURL` or the override is absent | Endpoint discovery falls back to the explicit `baseURL` override; if neither exists the provider is listed under "Missing CPA endpoint" and its first search fails before the network. A page newer than the running Host shows "restart DSH" instead of claiming absence | Fix the profile/override, return to the main flow; verify with `test/server.test.mjs` endpoint discovery cases |
 | Corrupt state file or concurrent saves | Keep the configuration seed and report the read error; serialize concurrent saves so the last requested save wins and older writes cannot land on top | Restore or edit state/page and return to the main flow; verify with `test/state.test.mjs` corruption and serialized-save cases |
 | `deepseek` response ends with `max_tokens` or extra `web_search_tool_result_error` | Preserve upstream error codes instead of reporting an empty result; mark `truncated` when result blocks may be cut; rank-interleave the remaining blocks | Return to the main response path; verify with `test/lib.test.mjs` truncation/error/merge cases |
-| Older saved `X-Codex-Beta-Features` in state | Ignore the legacy header on read without rejecting the document; keep explicit `headers` values authoritative | Return to the main flow; verify with `test/state.test.mjs` legacy-header case |
 
 ### Issue bucket and review
 

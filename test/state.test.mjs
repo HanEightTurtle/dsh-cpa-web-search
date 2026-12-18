@@ -88,7 +88,7 @@ test('seedSettings merges built-in and configured headers', () => {
   assert.deepEqual(seeded.overrides, { cpa: { 'deepseek-flash': 'deepseek' } })
   assert.equal(seeded.headers['User-Agent'], 'UA-test')
   assert.equal(seeded.headers.Originator, 'codex_cli_rs')
-  assert.equal('X-Codex-Beta-Features' in seeded.headers, false)
+  assert.throws(() => normalizeSettings({ headers: { 'X-Codex-Beta-Features': 'x' } }), /not configurable/)
 })
 
 test('built-in headers default to the CPA Codex snapshot', () => {
@@ -104,20 +104,6 @@ test('built-in headers default to the CPA Codex snapshot', () => {
   const cleared = seedSettings({ enabled: true, overrides: {}, headers: { 'User-Agent': '' } })
   assert.equal(cleared.headers['User-Agent'], '')
   assert.equal(cleared.headers.Originator, 'codex-tui')
-})
-
-test('a stored settings document with a removed header is still readable', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'cpa-web-search-legacy-'))
-  const path = join(dir, 'state.json')
-  await writeFile(path, JSON.stringify({
-    version: 1,
-    enabled: true,
-    overrides: {},
-    headers: { 'X-Codex-Beta-Features': 'remote_compaction_v2', Originator: 'codex_cli_rs' },
-  }))
-  const loaded = readSettingsFile(path)
-  assert.equal(loaded.enabled, true)
-  assert.deepEqual(loaded.headers, { Originator: 'codex_cli_rs' })
 })
 
 test('a stored document without headers falls back to the seed headers', async () => {

@@ -22,7 +22,7 @@ import {
   readTurnContext,
   resolveProviderSessionId,
   turnIdFor,
-  withQueryBound,
+  buildWebSearchDefinition,
   runAlphaSearch,
   runMessagesSearch,
 } from '../lib.js'
@@ -123,37 +123,76 @@ test('query and result bounds default to the cost-aware values', () => {
   assert.throws(() => resolveConfig({ maxQueries: 11 }), /maxQueries/)
 })
 
-test('withQueryBound rewrites only the advertised query range', () => {
-  const official = {
-    name: 'web_search',
-    parameters: {
-      type: 'object',
-      properties: {
-        queries: {
-          type: 'array',
-          description: '1–10 search queries; their results are merged.',
-          items: { type: 'string' },
-        },
+test('buildWebSearchDefinition mirrors the DSH 0.3 web_search contract with the configured query bound', () => {
+  const config = resolveConfig({ baseURL: 'http://cpa.internal:8317/v1' })
+  const definition = buildWebSearchDefinition(config, async () => ({ sources: [], truncated: false }))
+  assert.equal(definition.name, 'web_search')
+  assert.equal(definition.description, 'Search the web for current information. Returns an optional summary answer and a list of source URLs.')
+  assert.equal(definition.host, 'independent')
+  assert.equal(definition.timeoutMs, 90000)
+  assert.equal(definition.isConcurrencySafe({ queries: ['a'] }), true)
+  assert.equal(definition.isConcurrencySafe({ queries: ['a', 1] }), false)
+  assert.equal(definition.isConcurrencySafe({ queries: 'a' }), false)
+  assert.deepEqual(definition.parameters, {
+    type: 'object',
+    properties: {
+      queries: {
+        type: 'array',
+        description: '1–5 search queries; their results are merged.',
+        items: { type: 'string' },
       },
-      required: ['queries'],
     },
-  }
-  const bounded = withQueryBound(official, 5)
+    required: ['queries'],
+  })
+  assert.deepEqual(definition.output.schema.required, ['sources', 'truncated'])
+  assert.equal(definition.output.schema.properties.sources.items.required[0], 'url')
   assert.equal(
-    bounded.parameters.properties.queries.description,
-    '1–5 search queries; their results are merged.',
+    buildWebSearchDefinition(resolveConfig({ maxQueries: 10 }), definition.execute)
+      .parameters.properties.queries.description,
+    '1–10 search queries; their results are merged.',
   )
-  // The rest of the parameter definition is preserved.
-  assert.equal(bounded.parameters.properties.queries.type, 'array')
-  assert.deepEqual(bounded.parameters.properties.queries.items, { type: 'string' })
-  assert.equal(bounded.parameters.type, 'object')
-  assert.deepEqual(bounded.parameters.required, ['queries'])
-  // Nothing to rewrite: the definition is left untouched.
-  assert.deepEqual(withQueryBound(official, 10), {})
-  assert.deepEqual(withQueryBound({ parameters: { properties: { queries: { description: 'other' } } } }, 5), {})
-  // The removed DSH 0.2.x direct parameter shape is not rewritten.
-  assert.deepEqual(withQueryBound({ parameters: { queries: { description: '1–10 x' } } }, 5), {})
-  assert.deepEqual(withQueryBound({}, 5), {})
+  const value = {
+    content: 'answer text',
+    sources: [
+      { url: 'https://example.com/a', title: 'A', snippet: 'short', summary: 'longer summary', publishedAt: '2026-01-02' },
+      { url: 'https://example.com/b' },
+    ],
+    truncated: true,
+  }
+  const text = definition.output.render({ queries: ['q'] }, value)[0].text
+  assert.match(text, /^External web content follows\./)
+  assert.match(text, /answer text/)
+  assert.match(text, /- \[A\]\(https:\/\/example\.com\/a\) — longer summary \(2026-01-02\)/)
+  assert.match(text, /https:\/\/example\.com\/b/)
+  assert.match(text, /Showing the first 2 sources/)
+  assert.match(text, /Cite the relevant URLs above/)
+  assert.deepEqual(definition.output.presentationMeta({ queries: ['q'] }, value), {
+    sources: [
+      { url: 'https://example.com/a', title: 'A', snippet: 'short', publishedAt: '2026-01-02' },
+      { url: 'https://example.com/b' },
+    ],
+    truncated: true,
+    answer: 'answer text',
+  })
+  assert.deepEqual(definition.presentCall({ queries: ['a', 'b'] }), {
+    card: 'generic', title: 'a, b', kind: 'search', rawInput: 'a, b',
+  })
+  assert.equal(definition.presentCall({ queries: ['a', 1] }), undefined)
+  assert.deepEqual(definition.presentResult({ queries: ['a'] }, {
+    isError: false,
+    meta: { sources: [{ url: 'https://example.com/a', title: 'A' }], truncated: false, answer: 'answer' },
+  }), {
+    card: 'web',
+    kind: 'search',
+    title: 'a',
+    sources: [{ url: 'https://example.com/a', title: 'A' }],
+    truncated: false,
+    answer: 'answer',
+  })
+  assert.equal(definition.presentResult({ queries: ['a'] }, {
+    isError: false,
+    meta: { sources: [], truncated: 'no' },
+  }), undefined)
 })
 
 test('resolveConfig reads overrides and has no legacy route or mode fields', () => {
@@ -182,7 +221,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
   assert.equal('sessionIdMode' in config, false)
   assert.equal('forkLineagePath' in config, false)
   assert.equal('defaultHeaders' in config, false)
-  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.2.0')
+  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.2.1')
   // Empty means the routed provider's own profile supplies the endpoint.
   assert.equal(config.baseURL, '')
   assert.equal(resolveConfig({ baseURL: '' }).baseURL, '')
@@ -195,7 +234,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
 
 test('resolveConfig rejects a messagesUserAgent carrying header-breaking characters', () => {
   assert.throws(
-    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.2.0\r\nX-Injected: 1' }),
+    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.2.1\r\nX-Injected: 1' }),
     /messagesUserAgent is invalid/,
   )
   // The empty string stays valid: it suppresses the header.

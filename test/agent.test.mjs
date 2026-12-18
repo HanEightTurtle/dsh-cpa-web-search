@@ -4,6 +4,7 @@ import { applyWith } from '../lib.js'
 
 const TEST_BASE_URL = 'http://127.0.0.1:8317/v1'
 const CONFIG = { baseURL: TEST_BASE_URL }
+const NO_OVERRIDES = {}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value))
@@ -55,182 +56,38 @@ function createStore(initial = {}) {
   }
 }
 
-function officialDefinition() {
-  const calls = []
+function createSystemPrompt() {
+  const sections = []
   return {
-    calls,
-    definition: {
-      name: 'web_search',
-      description: 'official web search',
-      parameters: {
-        type: 'object',
-        properties: {
-          queries: {
-            type: 'array',
-            description: '1–10 search queries; their results are merged.',
-            items: { type: 'string' },
-          },
-        },
-        required: ['queries'],
-      },
-      output: {
-        schema: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            content: { type: 'string' },
-            sources: {
-              type: 'array',
-              required: true,
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                properties: { url: { type: 'string', required: true }, title: { type: 'string' } },
-              },
-            },
-            truncated: { type: 'boolean', required: true },
-          },
-        },
-        render: () => [{ type: 'text', text: 'official' }],
-      },
-      async execute(args, exec) {
-        calls.push({ args, exec })
-        return { sources: [{ url: 'https://official.example/a' }], truncated: false }
-      },
+    sections,
+    getSectionOrder(name) {
+      return name === 'TOOL_WEB_SEARCH' ? 2000 : 0
     },
-  }
-}
-
-function compiledOfficialDefinition() {
-  const calls = []
-  return {
-    calls,
-    definition: {
-      name: 'web_search',
-      description: 'Search the web for current information. Returns an optional summary answer and a list of source URLs.',
-      host: 'independent',
-      parameters: {
-        type: 'object',
-        properties: {
-          queries: {
-            type: 'array',
-            description: '1–10 search queries; their results are merged.',
-            items: { type: 'string' },
-          },
-        },
-        required: ['queries'],
-      },
-      output: {
-        schema: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            content: { type: 'string' },
-            sources: {
-              type: 'array',
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  url: { type: 'string' },
-                  title: { type: 'string' },
-                  snippet: { type: 'string' },
-                  summary: { type: 'string' },
-                  publishedAt: { type: 'string' },
-                },
-                required: ['url'],
-              },
-            },
-            truncated: { type: 'boolean' },
-          },
-          required: ['sources', 'truncated'],
-        },
-        render: () => [{ type: 'text', text: 'official' }],
-      },
-      async execute(args, exec) {
-        calls.push({ args, exec })
-        return { sources: [{ url: 'https://official.example/a' }], truncated: false }
-      },
-      isConcurrencySafe: () => true,
+    section(definition) {
+      const record = { definition, disposed: false }
+      sections.push(record)
+      return () => {
+        record.disposed = true
+      }
     },
   }
 }
 
 function createAgent(options = {}) {
-  const id = options.id ?? 'session-1'
+  const id = options.id ?? 'session-abc'
   let provider = options.provider ?? 'cpa'
   let model = options.model ?? 'gpt-example-large'
-  let official = options.official
-  const status = { value: options.status ?? 'idle' }
+  let webFetch = options.webFetch === true
+  let runCode = options.ptcRoot === true
+  let status = options.status ?? 'idle'
   const registrations = []
+  const systemPrompt = createSystemPrompt()
   const agent = {
     id,
     get status() {
-      return status.value
+      return status
     },
-    get options() {
-      return { provider, model }
-    },
-    model: {
-      current: () => ({ provider, model }),
-    },
-    session: {
-      id,
-      requestContext: () => ({ provider, model }),
-    },
-    ctx: {
-      tools: {
-        setRoot() {},
-        include() {},
-        get(name) {
-          if (name === 'web_search') return official
-          return undefined
-        },
-        register(definition) {
-          if (arguments.length > 1) throw new Error('DSH 0.3 tools.register accepts one argument')
-          const record = { definition, disposed: false, argumentCount: arguments.length }
-          registrations.push(record)
-          return () => {
-            record.disposed = true
-          }
-        },
-      },
-    },
-  }
-  return {
-    agent,
-    registrations,
-    setRoute(nextProvider, nextModel) {
-      provider = nextProvider
-      model = nextModel
-    },
-    setStatus(next) {
-      status.value = next
-    },
-    setOfficial(next) {
-      official = next
-    },
-  }
-}
-
-function createRegistryAgent(options = {}) {
-  const id = options.id ?? 'session-1'
-  let provider = options.provider ?? 'cpa'
-  let model = options.model ?? 'gpt-example-large'
-  let official = options.official
-  let ptcRoot = options.ptcRoot === true
-  const emitChange = options.emitChange === true
-  const status = { value: options.status ?? 'idle' }
-  const registrations = []
-  let notify
-  const agent = {
-    id,
-    get status() {
-      return status.value
-    },
-    get options() {
-      return { provider, model }
-    },
+    options: { provider, model },
     model: {
       current: () => ({ provider, model }),
     },
@@ -240,25 +97,18 @@ function createRegistryAgent(options = {}) {
     },
   }
   const tools = {
-    // DSH 0.3 registry-root markers (the old service has neither).
     setRoot() {},
     include() {},
     get(name, scope) {
-      if (name !== 'web_search') return undefined
-      // A PTC root exposes only its program entry; official/registered
-      // definitions remain bindings inside it.
-      if (ptcRoot) return undefined
-      if (scope === agent) {
-        const own = registrations.find(record => !record.disposed)
-        if (own !== undefined) return own.definition
-      }
-      return official
+      if (name === 'web_fetch') return webFetch ? { name: 'web_fetch' } : undefined
+      if (name === 'run_code') return runCode ? { name: 'run_code' } : undefined
+      return undefined
     },
     getAll(scope) {
-      if (ptcRoot) return [{ name: 'run_code' }]
+      if (runCode) return [{ name: 'run_code' }]
       const list = []
-      if (official !== undefined) list.push({ name: 'web_search', parameters: official.parameters })
-      const own = scope === agent ? registrations.find(record => !record.disposed) : undefined
+      if (webFetch) list.push({ name: 'web_fetch' })
+      const own = registrations.find(record => !record.disposed)
       if (own !== undefined) list.push(own.definition)
       return list
     },
@@ -266,32 +116,25 @@ function createRegistryAgent(options = {}) {
       if (arguments.length > 1) throw new Error('DSH 0.3 tools.register accepts one argument')
       const record = { definition, disposed: false, argumentCount: arguments.length }
       registrations.push(record)
-      if (emitChange) notify?.('tools/change')
       return () => {
         record.disposed = true
-        if (emitChange) notify?.('tools/change')
       }
     },
   }
-  agent.ctx = { tools }
+  agent.ctx = { tools, systemPrompt }
   return {
     agent,
     registrations,
-    attachEvents(events) {
-      notify = name => events.emit(name)
-    },
+    sections: systemPrompt.sections,
     setRoute(nextProvider, nextModel) {
       provider = nextProvider
       model = nextModel
     },
+    setWebFetch(next) {
+      webFetch = next
+    },
     setStatus(next) {
-      status.value = next
-    },
-    setOfficial(next) {
-      official = next
-    },
-    setPtcRoot(next) {
-      ptcRoot = next
+      status = next
     },
   }
 }
@@ -305,8 +148,6 @@ function createCtx(agents = [], providerBaseURL = undefined, options = {}) {
       }
   return {
     events,
-    // A composition that only exposes the Loader through injection: `get` misses,
-    // so discovery has to use the injected handle.
     ...options.injectOnlyLoader === true
       ? {
           inject: (services, callback) => {
@@ -322,6 +163,7 @@ function createCtx(agents = [], providerBaseURL = undefined, options = {}) {
     get(name) {
       if (name === 'agents') return { list: () => agents }
       if (name === 'loader') return options.injectOnlyLoader === true ? undefined : loader
+      if (name === 'web') return options.web
       return undefined
     },
     credentials: {
@@ -342,10 +184,10 @@ function alphaPayload() {
   }
 }
 
-function messagesPayload(model = 'deepseek-flash') {
+function messagesPayload() {
   return {
     id: 'msg_1',
-    model,
+    model: 'deepseek-flash',
     stop_reason: 'end_turn',
     content: [
       { type: 'server_tool_use', id: 'call_1', name: 'web_search', input: { query: 'q' } },
@@ -383,104 +225,122 @@ function fakeCompanion() {
   }
 }
 
-function depsFor(store, fetchImpl) {
+function depsFor(store, fetchImpl, overrides = {}) {
   return {
     store,
     fetchImpl,
     plainSessionIdModule: fakeCompanion(),
     registerSettingsRoute: false,
+    ...overrides,
   }
 }
 
-const NO_OVERRIDES = {}
+function latestRegistration(fake) {
+  const record = fake.registrations.find(entry => !entry.disposed)
+  assert.ok(record, 'expected a live web_search registration')
+  return record
+}
+
+function activeSection(fake) {
+  const record = fake.sections.find(entry => !entry.disposed)
+  return record?.definition
+}
+
+function execAgent(fake, signal = new AbortController().signal) {
+  return { agent: fake.agent, signal }
+}
 
 test('disabled by default: no replacement is registered', () => {
-  const store = createStore({ enabled: false, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: false })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ official: official.definition })
+  const fake = createAgent({ model: 'gpt-example-large' })
   const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
   assert.equal(fake.registrations.length, 0)
+  assert.equal(fake.sections.length, 0)
   dispose()
 })
 
-test('the registered tool advertises the query bound the plugin enforces', async () => {
-  // The official definition advertises the deployment's own range ("1–10" here).
-  // Registering it unchanged would tell the model to send up to 10 queries and
-  // then reject anything over 5.
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('a managed route gets one canonical web_search definition with guidance', async () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  official.definition.parameters.properties.queries.description = '1–10 search queries; their results are merged.'
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  const fake = createAgent({ id: 'session-abc', model: 'deepseek-flash' })
+  const fetches = []
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
 
-  const record = fake.registrations[0]
-  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
-  // The clone still shares the official output schema and renderer.
-  assert.equal(record.definition.output, official.definition.output)
-  // And the enforced bound matches what is advertised.
+  const record = latestRegistration(fake)
+  const definition = record.definition
+  assert.equal(record.argumentCount, 1)
+  assert.equal(definition.name, 'web_search')
+  assert.equal(definition.description, 'Search the web for current information. Returns an optional summary answer and a list of source URLs.')
+  assert.equal(definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
+  assert.equal(definition.host, 'independent')
+  assert.equal(definition.timeoutMs, 90000)
+  assert.equal(definition.isConcurrencySafe({ queries: ['q'] }), true)
+  assert.equal(typeof definition.output.render, 'function')
+  assert.equal(typeof definition.output.presentationMeta, 'function')
+  assert.equal(typeof definition.presentCall, 'function')
+  assert.equal(typeof definition.presentResult, 'function')
+
+  const section = activeSection(fake)
+  assert.ok(section)
+  assert.equal(section.name, 'tool:web_search')
+  assert.equal(section.order, 2000)
+  assert.equal(section.interpolate, false)
+  assert.match(section.retirement, /no longer available/)
+  assert.match(section.text({ scope: fake.agent }), /Use the returned source snippets/)
+  fake.setWebFetch(true)
+  assert.match(section.text({ scope: fake.agent }), /Follow up with web_fetch/)
+
   await assert.rejects(
-    record.definition.execute({ queries: ['a', 'b', 'c', 'd', 'e', 'f'] }, {
-      agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-      signal: new AbortController().signal,
-    }),
+    definition.execute({ queries: ['1', '2', '3', '4', '5', '6'] }, execAgent(fake)),
     /at most 5 queries/,
   )
+  assert.equal(fetches.length, 0)
+
+  const value = await definition.execute({ queries: ['q'] }, execAgent(fake))
+  assert.equal(value.sources[0].url, 'https://messages.example/a')
+  assert.equal(value.sources[0].publishedAt, '2026-01-02')
+  assert.equal(fetches.length, 1)
+  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
 })
 
 test('the endpoint is read from the routed provider profile', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const ctx = createCtx([], 'http://cpa.internal:8317/v1')
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
+  const fake = createAgent({ model: 'deepseek-flash' })
   const fetches = []
   applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
-
-  await fake.registrations[0].definition.execute({ queries: ['query'] }, {
-    agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-    signal: new AbortController().signal,
-  })
+  await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
   assert.equal(fetches[0].url, 'http://cpa.internal:8317/v1/messages')
 })
 
 test('an explicit baseURL overrides the provider profile', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const ctx = createCtx([], 'http://cpa.internal:8317/v1')
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
+  const fake = createAgent({ model: 'deepseek-flash' })
   const fetches = []
   applyWith(ctx, { baseURL: 'http://override:1/v1' }, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
-
-  await fake.registrations[0].definition.execute({ queries: ['query'] }, {
-    agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-    signal: new AbortController().signal,
-  })
+  await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
   assert.equal(fetches[0].url, 'http://override:1/v1/messages')
 })
 
 test('the endpoint is still found when only injection exposes the Loader', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const ctx = createCtx([], 'http://injected:8317/v1', { injectOnlyLoader: true })
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
+  const fake = createAgent({ model: 'deepseek-flash' })
   const fetches = []
   applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
-
-  await fake.registrations[0].definition.execute({ queries: ['query'] }, {
-    agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-    signal: new AbortController().signal,
-  })
+  await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
   assert.equal(fetches[0].url, 'http://injected:8317/v1/messages')
 })
 
 test('the settings page endpoint lookup uses the injected Loader', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const loader = {
     entries: () => [
       {
@@ -502,9 +362,8 @@ test('the settings page endpoint lookup uses the injected Loader', async () => {
         callback({ loader, effect: inner => inner() })
         return () => {}
       }
-      if (services.includes('connection') && services.includes('webServer')) {
+      if (services.includes('connection')) {
         callback({
-          webServer: { register: () => () => {} },
           connection: {
             rpc: {
               handle(channel, routeHandler) {
@@ -528,7 +387,6 @@ test('the settings page endpoint lookup uses the injected Loader', async () => {
     },
     get(name) {
       if (name === 'agents') return { list: () => [] }
-      // The Loader is reachable only through injection here.
       return undefined
     },
     credentials: {
@@ -549,204 +407,209 @@ test('the settings page endpoint lookup uses the injected Loader', async () => {
   assert.deepEqual(result.value.endpointMissing, [])
 })
 
-test('a call with no endpoint anywhere fails before the network', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
-  const fetches = []
-  applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-
-  await assert.rejects(
-    fake.registrations[0].definition.execute({ queries: ['query'] }, {
-      agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-      signal: new AbortController().signal,
-    }),
-    /no CPA endpoint for provider "cpa"/,
-  )
-  assert.equal(fetches.length, 0)
+test('a call with no endpoint or an invalid endpoint fails before the network', async () => {
+  for (const [providerBaseURL, pattern] of [[undefined, /no CPA endpoint/], ['ftp://cpa.internal:8317/v1', /invalid CPA endpoint/]]) {
+    const store = createStore({ enabled: true })
+    const ctx = createCtx([], providerBaseURL)
+    const fake = createAgent({ model: 'deepseek-flash' })
+    const fetches = []
+    applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
+    ctx.events.emit('agent/created', { agent: fake.agent })
+    await assert.rejects(latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake)), pattern)
+    assert.equal(fetches.length, 0)
+  }
 })
 
-test('a call with an invalid profile endpoint fails before the network', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx([], 'ftp://cpa.internal:8317/v1')
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
-  const fetches = []
-  applyWith(ctx, {}, depsFor(store, routedFetch(fetches)))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-
-  await assert.rejects(
-    fake.registrations[0].definition.execute({ queries: ['query'] }, {
-      agent: { session: { id: 's', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-      signal: new AbortController().signal,
-    }),
-    /invalid CPA endpoint for provider "cpa"/,
-  )
-  assert.equal(fetches.length, 0)
-})
-
-test('an explicit maxQueries override is advertised and enforced', () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('an explicit maxQueries override is advertised and enforced', async () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  official.definition.parameters.properties.queries.description = '1–10 search queries; their results are merged.'
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
-  applyWith(ctx, { ...CONFIG, maxQueries: 10 }, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations[0].definition.parameters.properties.queries.description, '1–10 search queries; their results are merged.')
-})
-
-test('gpt-* defaults to alpha and replaces only web_search', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const fake = createAgent({ model: 'deepseek-flash' })
   const fetches = []
-  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
+  applyWith(ctx, { ...CONFIG, maxQueries: 10 }, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
-
-  assert.deepEqual(fake.registrations.map(record => record.definition.name), ['web_search'])
-  const searchRecord = fake.registrations[0]
-  assert.notEqual(searchRecord.definition, official.definition)
-  assert.equal(searchRecord.definition.output, official.definition.output)
-  assert.equal(searchRecord.argumentCount, 1)
-
-  const value = await searchRecord.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
-  })
-  assert.equal(value.sources[0].url, 'https://alpha.example/a')
-  assert.equal(value.sources[0].title, 'Alpha')
+  const definition = latestRegistration(fake).definition
+  assert.equal(definition.parameters.properties.queries.description, '1–10 search queries; their results are merged.')
+  await definition.execute({ queries: Array.from({ length: 10 }, (_, index) => `q${index}`) }, execAgent(fake))
   assert.equal(fetches.length, 1)
-  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/alpha/search')
-  const body = JSON.parse(fetches[0].init.body)
-  assert.equal(body.id, 'abc')
-  assert.deepEqual(body.commands.search_query, [{ q: 'query' }])
-  assert.equal(official.calls.length, 0)
-
-  dispose()
-  assert.equal(searchRecord.disposed, true)
 })
 
-test('deepseek-* defaults to DeepSeek official search; web_fetch is never replaced', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('gpt-* defaults to alpha and deepseek-* defaults to the Messages backend', async () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
   const fetches = []
+  const gpt = createAgent({ id: 'session-abc', model: 'gpt-example-large' })
+  const deepseek = createAgent({ id: 'session-def', model: 'deepseek-flash' })
   applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-
-  assert.deepEqual(fake.registrations.map(record => record.definition.name), ['web_search'])
-  const record = fake.registrations[0]
-  assert.equal(record.argumentCount, 1)
-
-  const value = await record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: { requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) },
-    },
-    signal: new AbortController().signal,
-  })
-  assert.equal(value.sources[0].url, 'https://messages.example/a')
-  assert.equal(value.sources[0].publishedAt, '2026-01-02')
-  assert.equal(fetches.length, 1)
-  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
-  const body = JSON.parse(fetches[0].init.body)
-  assert.equal(body.model, 'deepseek-flash')
-  assert.deepEqual(body.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }])
-  assert.equal(official.calls.length, 0)
-})
-
-test('a model matching no default rule stays on the official tool', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'claude-3', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-  assert.equal(official.calls.length, 0)
-})
-
-test('a provider+model override replaces the default backend', async () => {
-  const overrides = { cpa: { 'gpt-example-large': 'deepseek', 'deepseek-flash': 'alpha' } }
-  const store = createStore({ enabled: true, overrides })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const gpt = createAgent({
-    id: 'session-gpt',
-    model: 'gpt-example-large',
-    official: official.definition,
-  })
-  const deepseek = createAgent({
-    id: 'session-deepseek',
-    model: 'deepseek-flash',
-    official: official.definition,
-  })
-  const fetches = []
-  applyWith(ctx, { ...CONFIG, overrides }, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: gpt.agent })
   ctx.events.emit('agent/created', { agent: deepseek.agent })
 
-  // gpt-example-large is overridden to deepseek and deepseek-flash to alpha: both
-  // keep the same single web_search replacement, only the backend differs.
   assert.deepEqual(gpt.registrations.map(record => record.definition.name), ['web_search'])
   assert.deepEqual(deepseek.registrations.map(record => record.definition.name), ['web_search'])
-  const gptRecord = gpt.registrations[0]
-  const deepseekRecord = deepseek.registrations[0]
 
-  await gptRecord.definition.execute({ queries: ['query'] }, {
-    agent: { session: { id: 'session-gpt', requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }) } },
-    signal: new AbortController().signal,
-  })
-  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
+  const alphaValue = await latestRegistration(gpt).definition.execute({ queries: ['query'] }, execAgent(gpt))
+  assert.equal(alphaValue.sources[0].url, 'https://alpha.example/a')
+  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/alpha/search')
+  const alphaBody = JSON.parse(fetches[0].init.body)
+  assert.equal(alphaBody.id, 'abc')
+  assert.deepEqual(alphaBody.commands.search_query, [{ q: 'query' }])
+  assert.equal(alphaBody.commands.response_length, 'short')
 
-  await deepseekRecord.definition.execute({ queries: ['query'] }, {
-    agent: { session: { id: 'session-deepseek', requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }) } },
-    signal: new AbortController().signal,
-  })
-  assert.equal(fetches[1].url, 'http://127.0.0.1:8317/v1/alpha/search')
-  assert.equal(JSON.parse(fetches[1].init.body).id, 'deepseek')
-  assert.equal(official.calls.length, 0)
+  const deepseekValue = await latestRegistration(deepseek).definition.execute({ queries: ['query'] }, execAgent(deepseek))
+  assert.equal(deepseekValue.sources[0].url, 'https://messages.example/a')
+  assert.equal(fetches[1].url, 'http://127.0.0.1:8317/v1/messages')
+  const messagesBody = JSON.parse(fetches[1].init.body)
+  assert.equal(messagesBody.model, 'deepseek-flash')
+  assert.deepEqual(messagesBody.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }])
 })
 
-test('the alpha backend sends the stored session id when the companion is unavailable', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('web_fetch is never registered or replaced', () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
-  const fetches = []
-  const deps = { ...depsFor(store, routedFetch(fetches)), plainSessionIdModule: null }
-  applyWith(ctx, CONFIG, deps)
+  const fake = createAgent({ model: 'deepseek-flash' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
-  const record = fake.registrations[0]
+  assert.deepEqual(fake.registrations.map(record => record.definition.name), ['web_search'])
+})
 
-  const result = await record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
+test('a model matching no default rule and an excluded provider stay unmanaged', () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  const plain = createAgent({ id: 'session-plain', model: 'claude-3' })
+  const excluded = createAgent({ id: 'session-official', provider: 'deepseek-official', model: 'gpt-example-large' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: plain.agent })
+  ctx.events.emit('agent/created', { agent: excluded.agent })
+  assert.equal(plain.registrations.length, 0)
+  assert.equal(excluded.registrations.length, 0)
+})
+
+test('provider+model overrides route the call and a managed-to-managed switch keeps the same definition', async () => {
+  const overrides = { cpa: { 'gpt-example-large': 'deepseek', 'deepseek-flash': 'alpha' } }
+  const store = createStore({ enabled: true, overrides })
+  const ctx = createCtx()
+  const fake = createAgent({ id: 'session-abc', model: 'gpt-example-large' })
+  const fetches = []
+  applyWith(ctx, { ...CONFIG, overrides }, depsFor(store, routedFetch(fetches)))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 1)
+  const first = fake.registrations[0]
+
+  await first.definition.execute({ queries: ['query'] }, execAgent(fake))
+  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
+
+  fake.setRoute('cpa', 'deepseek-flash')
+  ctx.events.emit('session/event', { id: fake.agent.id }, {
+    type: 'model/selection',
+    data: { provider: 'cpa', model: 'deepseek-flash' },
   })
-  assert.equal(JSON.parse(fetches[0].init.body).id, 'session-abc')
-  assert.equal(result.sources.length, 1)
-  assert.equal(official.calls.length, 0)
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(first.disposed, false)
+  assert.equal(latestRegistration(fake).definition, first.definition)
+
+  await first.definition.execute({ queries: ['query'] }, execAgent(fake))
+  assert.equal(fetches[1].url, 'http://127.0.0.1:8317/v1/alpha/search')
+  assert.equal(JSON.parse(fetches[1].init.body).id, 'abc')
+})
+
+test('route and state changes add and remove the scoped registration and guidance', async () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  const fake = createAgent({ id: 'session-abc', model: 'gpt-example-large' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 1)
+  const first = fake.registrations[0]
+  const firstSection = fake.sections[0]
+
+  fake.setRoute('cpa', 'claude-3')
+  ctx.events.emit('session/event', { id: fake.agent.id }, {
+    type: 'request/header',
+    data: { header: { config: { provider: 'cpa', model: 'claude-3' } } },
+  })
+  assert.equal(first.disposed, true)
+  assert.equal(firstSection.disposed, true)
+  assert.equal(activeSection(fake), undefined)
+  assert.equal(firstSection.definition.text({ scope: fake.agent }), '')
+
+  fake.setRoute('cpa', 'deepseek-flash')
+  ctx.events.emit('session/event', { id: fake.agent.id }, {
+    type: 'model/selection',
+    data: { provider: 'cpa', model: 'deepseek-flash' },
+  })
+  assert.equal(fake.registrations.length, 2)
+  assert.equal(latestRegistration(fake).disposed, false)
+  assert.ok(activeSection(fake))
+
+  await store.save({ enabled: false, overrides: NO_OVERRIDES, headers: {} })
+  assert.equal(fake.registrations.every(record => record.disposed), true)
+  assert.equal(activeSection(fake), undefined)
+
+  await store.save({ enabled: true, overrides: NO_OVERRIDES, headers: {} })
+  assert.ok(latestRegistration(fake))
+  assert.ok(activeSection(fake))
+
+  const overrideStore = store
+  await overrideStore.save({
+    enabled: true,
+    overrides: { cpa: { 'deepseek-flash': 'alpha' } },
+    headers: {},
+  })
+  assert.equal(latestRegistration(fake).definition.output.schema.properties.sources.items.required[0], 'url')
+})
+
+test('an override can take a previously unmanaged route into management and back', async () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  const fake = createAgent({ id: 'session-abc', model: 'claude-3' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 0)
+
+  await store.save({ enabled: true, overrides: { cpa: { 'claude-3': 'alpha' } }, headers: {} })
+  assert.equal(fake.registrations.length, 1)
+
+  await store.save({ enabled: true, overrides: {}, headers: {} })
+  assert.equal(fake.registrations.every(record => record.disposed), true)
+  assert.equal(activeSection(fake), undefined)
+})
+
+test('agents live at plugin load are tracked; disposal and plugin unload clean up', () => {
+  const store = createStore({ enabled: true })
+  const live = createAgent({ id: 'session-live', model: 'deepseek-flash' })
+  const ctx = createCtx([live.agent])
+  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  assert.equal(live.registrations.length, 1)
+  const section = live.sections[0]
+  ctx.events.emit('agent/disposed', { agent: live.agent })
+  assert.equal(live.registrations[0].disposed, true)
+  assert.equal(section.disposed, true)
+
+  const another = createAgent({ id: 'session-other', model: 'gpt-example-large' })
+  ctx.events.emit('agent/created', { agent: another.agent })
+  assert.equal(another.registrations.length, 1)
+  dispose()
+  assert.equal(another.registrations[0].disposed, true)
+  assert.equal(another.sections[0].disposed, true)
+})
+
+test('the alpha backend uses the stored session id without the companion, or the companion prefix id', async () => {
+  for (const [companionModule, expectedId] of [[null, 'session-abc'], [fakeCompanion(), 'abc']]) {
+    const store = createStore({ enabled: true })
+    const ctx = createCtx()
+    const fake = createAgent({ id: 'session-abc', model: 'gpt-example-large' })
+    const fetches = []
+    const deps = { ...depsFor(store, routedFetch(fetches)), plainSessionIdModule: companionModule }
+    applyWith(ctx, CONFIG, deps)
+    ctx.events.emit('agent/created', { agent: fake.agent })
+    await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
+    assert.equal(JSON.parse(fetches[0].init.body).id, expectedId)
+  }
 })
 
 test('a failing companion fails the alpha backend instead of using the raw id', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const fake = createAgent({ id: 'session-abc', model: 'gpt-example-large' })
   const broken = {
     ...fakeCompanion(),
     lineageRootFor: () => {
@@ -756,424 +619,167 @@ test('a failing companion fails the alpha backend instead of using the raw id', 
   const deps = { ...depsFor(store, routedFetch([])), plainSessionIdModule: broken }
   applyWith(ctx, CONFIG, deps)
   ctx.events.emit('agent/created', { agent: fake.agent })
-  const record = fake.registrations[0]
+  await assert.rejects(
+    latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake)),
+    /companion exploded/,
+  )
+})
 
-  await assert.rejects(record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
-  }), /companion exploded/)
-  assert.equal(official.calls.length, 0)
+test('a missing CPA credential fails the managed route without falling back', async () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  ctx.credentials.resolve = async () => {
+    throw new Error('missing credential CPA_API_KEY')
+  }
+  const fake = createAgent({ model: 'gpt-example-large' })
+  const fetches = []
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  await assert.rejects(
+    latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake)),
+    /missing credential/,
+  )
+  assert.equal(fetches.length, 0)
+})
+
+test('the alpha backend refuses a request without a session id', async () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  const fake = createAgent({ model: 'gpt-example-large', id: '' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  await assert.rejects(
+    latestRegistration(fake).definition.execute({ queries: ['query'] }, {
+      agent: { session: { requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }) } },
+      signal: new AbortController().signal,
+    }),
+    /requires a live DSH session id/,
+  )
 })
 
 test('summaryMaxChars bounds the snippet returned to the model', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const fake = createAgent({ model: 'gpt-example-large' })
   const fetchImpl = async () => new Response(JSON.stringify({
     results: [{ url: 'https://alpha.example/long', title: 'Long', snippet: 'abcdefghij' }],
   }), { status: 200 })
   applyWith(ctx, { ...CONFIG, summaryMaxChars: 5 }, depsFor(store, fetchImpl))
   ctx.events.emit('agent/created', { agent: fake.agent })
-  const record = fake.registrations[0]
-
-  const value = await record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
-  })
+  const value = await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
   assert.equal(value.sources[0].snippet, 'abcd…')
 })
 
-test('a missing CPA credential fails the managed route without falling back', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  ctx.credentials.resolve = async () => {
-    throw new Error('missing credential CPA_API_KEY')
+test('a stale managed registration falls back to ctx.web only when state is no longer enabled', async () => {
+  const store = createStore({ enabled: true })
+  const webCalls = []
+  const web = {
+    search: async (request, signal) => {
+      webCalls.push({ request, hasSignal: signal instanceof AbortSignal })
+      return { content: `answer for ${request.query}`, sources: [{ url: `https://web.example/${request.query}` }], truncated: false }
+    },
   }
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const ctx = createCtx([], undefined, { web })
+  const fake = createAgent({ model: 'deepseek-flash' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  const definition = latestRegistration(fake).definition
+  store.get = () => ({ enabled: false, overrides: {}, headers: {} })
+  const value = await definition.execute({ queries: ['q1', 'q2'] }, execAgent(fake))
+  assert.equal(webCalls.length, 2)
+  assert.equal(webCalls[0].request.llmProvider, 'cpa')
+  assert.equal(webCalls[0].hasSignal, true)
+  assert.match(value.content, /### q1/)
+  assert.match(value.content, /answer for q2/)
+  assert.deepEqual(value.sources.map(source => source.url), ['https://web.example/q1', 'https://web.example/q2'])
+  // The stale official fallback keeps the official ten-query bound.
+  const wide = await definition.execute({ queries: Array.from({ length: 6 }, (_, index) => `q${index}`) }, execAgent(fake))
+  assert.equal(wide.sources.length, 6)
+})
+
+test('a stale official fallback aborts sibling searches and waits for them before failing', async () => {
+  const store = createStore({ enabled: true })
+  let secondSignal
+  let secondSettled = false
+  const web = {
+    search: async (request, signal) => {
+      if (request.query === 'q1') throw new Error('first failure')
+      secondSignal = signal
+      await new Promise((resolve, reject) => {
+        if (signal.aborted) reject(signal.reason)
+        else signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      secondSettled = true
+      return { sources: [], truncated: false }
+    },
+  }
+  const ctx = createCtx([], undefined, { web })
+  const fake = createAgent({ model: 'deepseek-flash' })
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  const definition = latestRegistration(fake).definition
+  store.get = () => ({ enabled: false, overrides: {}, headers: {} })
+  await assert.rejects(
+    definition.execute({ queries: ['q1', 'q2'] }, execAgent(fake)),
+    /first failure/,
+  )
+  assert.equal(secondSignal.aborted, true)
+  assert.equal(secondSettled, true)
+})
+
+test('PTC-root agents register through the same scoped contract and ignore tools/change', async () => {
+  const store = createStore({ enabled: true })
+  const ctx = createCtx()
+  const fake = createAgent({ id: 'session-ptc', model: 'deepseek-flash', ptcRoot: true })
   const fetches = []
   applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
   ctx.events.emit('agent/created', { agent: fake.agent })
-  const record = fake.registrations[0]
-
-  await assert.rejects(record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
-  }), /missing credential/)
-  assert.equal(official.calls.length, 0)
-  assert.equal(fetches.length, 0)
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(latestRegistration(fake).definition.name, 'web_search')
+  ctx.events.emit('tools/change')
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(fake.registrations[0].disposed, false)
+  const value = await latestRegistration(fake).definition.execute({ queries: ['query'] }, execAgent(fake))
+  assert.equal(value.sources[0].url, 'https://messages.example/a')
+  assert.equal(fetches.length, 1)
 })
 
-test('the alpha backend refuses a request without a session id', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('agent/status re-syncs a route selected before the status event', () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const fake = createAgent({ model: 'claude-3' })
   applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
-  const record = fake.registrations[0]
-
-  await assert.rejects(record.definition.execute({ queries: ['query'] }, {
-    agent: { session: { requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }) } },
-    signal: new AbortController().signal,
-  }), /requires a live DSH session id/)
+  assert.equal(fake.registrations.length, 0)
+  fake.setRoute('cpa', 'gpt-example-large')
+  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
+  assert.equal(fake.registrations.length, 1)
+  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
+  assert.equal(fake.registrations.length, 1)
 })
 
-test('model switches install and dispose the scoped replacement', () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+test('a route or state change while running is applied at the next status transition', async () => {
+  const store = createStore({ enabled: true })
   const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
+  const fake = createAgent({ id: 'session-running', model: 'gpt-example-large' })
   applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
   ctx.events.emit('agent/created', { agent: fake.agent })
   assert.equal(fake.registrations.length, 1)
   const record = fake.registrations[0]
+  fake.setStatus('running')
+  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
 
   fake.setRoute('cpa', 'claude-3')
   ctx.events.emit('session/event', { id: fake.agent.id }, {
     type: 'model/selection',
     data: { provider: 'cpa', model: 'claude-3' },
   })
-  assert.equal(record.disposed, true)
-  assert.equal(fake.registrations.length, 1)
-
-  fake.setRoute('cpa', 'deepseek-flash')
-  ctx.events.emit('session/event', { id: fake.agent.id }, {
-    type: 'model/selection',
-    data: { provider: 'cpa', model: 'deepseek-flash' },
-  })
-  assert.equal(fake.registrations.length, 2)
-})
-
-test('a switch while running waits for idle', () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'claude-3', status: 'running', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  fake.setRoute('cpa', 'gpt-example-large')
-  ctx.events.emit('session/event', { id: fake.agent.id }, {
-    type: 'model/selection',
-    data: { provider: 'cpa', model: 'gpt-example-large' },
-  })
-  assert.equal(fake.registrations.length, 0)
+  // The active step keeps its captured registration.
+  assert.equal(record.disposed, false)
+  assert.equal(activeSection(fake) !== undefined, true)
 
   fake.setStatus('idle')
   ctx.events.emit('agent/status', { agent: fake.agent, status: 'idle' })
-  assert.equal(fake.registrations.length, 1)
-})
-
-test('saving enabled=true installs and enabled=false disposes', async () => {
-  const store = createStore({ enabled: false, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'gpt-example-large', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  await store.save({ enabled: true, overrides: NO_OVERRIDES, headers: {} })
-  assert.equal(fake.registrations.length, 1)
-  const record = fake.registrations[0]
-
-  await store.save({ enabled: false, overrides: NO_OVERRIDES, headers: {} })
   assert.equal(record.disposed, true)
-})
-
-test('no official web_search means no deepseek replacement is created', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const fake = createAgent({ model: 'deepseek-flash', official: undefined })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  ctx.events.emit('tools/change')
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fake.registrations.length, 0)
-})
-
-test('tools/change installs the deepseek replacement once an official tool appears', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: undefined })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  fake.setOfficial(official.definition)
-  ctx.events.emit('tools/change')
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fake.registrations.length, 1)
-})
-
-test('tools/change rebuilds the clone when the official web_search definition changes', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const fake = createAgent({ model: 'deepseek-flash', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 1)
-  const first = fake.registrations[0]
-
-  fake.setOfficial({ ...official.definition, description: 'updated official web_search' })
-  ctx.events.emit('tools/change')
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(first.disposed, true)
-  assert.equal(fake.registrations.length, 2)
-  assert.equal(fake.registrations[1].definition.description, 'updated official web_search')
-})
-
-test('the scoped replacement does not make tools/change rebuild in a loop', async () => {
-  // Match the real ToolsService: a scoped registration shadows the official
-  // lookup for that agent and register/dispose synchronously emit tools/change.
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  let active
-  const registrations = []
-  let agent
-  const tools = {
-    get(name, scope) {
-      if (name !== 'web_search') return undefined
-      return scope === agent ? (active ?? official.definition) : official.definition
-    },
-    register(definition) {
-      if (registrations.length >= 5) throw new Error('web_search replacement looped')
-      const record = { definition, disposed: false }
-      registrations.push(record)
-      active = definition
-      ctx.events.emit('tools/change')
-      return () => {
-        record.disposed = true
-        if (active === definition) active = undefined
-        ctx.events.emit('tools/change')
-      }
-    },
-  }
-  agent = {
-    id: 'session-loop',
-    status: 'idle',
-    options: { provider: 'cpa', model: 'deepseek-flash' },
-    model: { current: () => ({ provider: 'cpa', model: 'deepseek-flash' }) },
-    session: {
-      id: 'session-loop',
-      requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }),
-    },
-    ctx: { tools },
-  }
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent })
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].disposed, false)
-
-  ctx.events.emit('tools/change')
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].disposed, false)
-})
-
-test('each agent follows its own route and backend', () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = officialDefinition()
-  const childA = createAgent({ id: 'session-a', model: 'gpt-example-large', official: official.definition })
-  const childB = createAgent({ id: 'session-b', model: 'claude-3', official: official.definition })
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-
-  ctx.events.emit('agent/created', { agent: childB.agent })
-  ctx.events.emit('agent/created', { agent: childA.agent })
-  assert.equal(childA.registrations.length, 1)
-  assert.equal(childB.registrations.length, 0)
-
-  childB.setRoute('cpa', 'deepseek-flash')
-  ctx.events.emit('session/event', { id: childB.agent.id }, {
-    type: 'model/selection',
-    data: { provider: 'cpa', model: 'deepseek-flash' },
-  })
-  assert.equal(childB.registrations.length, 1)
-})
-
-test('DSH 0.3 registry roots: one-argument registration after delayed official readiness', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = compiledOfficialDefinition()
-  const fake = createRegistryAgent({
-    id: 'session-abc',
-    model: 'gpt-example-large',
-    official: undefined,
-    emitChange: true,
-  })
-  fake.attachEvents(ctx.events)
-  const fetches = []
-  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  // DSH 0.3's tool-web publishes availability asynchronously during creation
-  // and its AgentToolRegistry changes emit no tools/change. The running
-  // transition syncs before the first step captures tools.
-  fake.setOfficial(official.definition)
-  fake.setStatus('running')
-  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
-  assert.equal(fake.registrations.length, 1)
-  const record = fake.registrations[0]
-  assert.equal(record.argumentCount, 1)
-  assert.notEqual(record.definition, official.definition)
-  assert.equal(record.definition.output, official.definition.output)
-  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
-  assert.equal(record.definition.host, 'independent')
-
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fake.registrations.length, 1)
-  assert.equal(record.disposed, false)
-
-  const value = await record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-abc',
-        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
-      },
-    },
-    signal: new AbortController().signal,
-  })
-  assert.equal(value.sources[0].url, 'https://alpha.example/a')
-  assert.equal(fetches.length, 1)
-  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/alpha/search')
-  assert.equal(JSON.parse(fetches[0].init.body).id, 'abc')
-  assert.equal(official.calls.length, 0)
-  dispose()
-})
-
-test('DSH 0.3 PTC root: fallback keeps official web_search contract without a lookup loop', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = compiledOfficialDefinition()
-  const fake = createRegistryAgent({
-    id: 'session-ptc',
-    model: 'deepseek-flash',
-    ptcRoot: true,
-    official: official.definition,
-    emitChange: true,
-  })
-  fake.attachEvents(ctx.events)
-  const fetches = []
-  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 1)
-  const record = fake.registrations[0]
-  assert.equal(record.argumentCount, 1)
-  assert.equal(record.definition.name, 'web_search')
-  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
-  assert.equal(record.definition.output.render(undefined, {
-    sources: [{ url: 'https://fallback.example/a', title: 'Fallback', snippet: 'snippet' }],
-    truncated: false,
-  })[0].text.startsWith('External web content follows.'), true)
-  assert.equal(record.definition.presentCall({ queries: ['query'] }).kind, 'search')
-  assert.equal(record.definition.presentResult({ queries: ['query'] }, {
-    isError: false,
-    meta: { sources: [{ url: 'https://fallback.example/a' }], truncated: false },
-  }).card, 'web')
-
-  ctx.events.emit('tools/change')
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fake.registrations.length, 1)
-  assert.equal(record.disposed, false)
-
-  const value = await record.definition.execute({ queries: ['query'] }, {
-    agent: {
-      session: {
-        id: 'session-ptc',
-        requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }),
-      },
-    },
-    signal: new AbortController().signal,
-  })
-  assert.equal(value.sources[0].url, 'https://messages.example/a')
-  assert.equal(fetches.length, 1)
-  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
-  assert.equal(official.calls.length, 0)
-  dispose()
-})
-
-test('DSH 0.3 native root: fallback covers an Agent whose official web_search stays hidden', async () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const fake = createRegistryAgent({
-    id: 'session-hidden',
-    model: 'deepseek-flash',
-    official: undefined,
-    emitChange: true,
-  })
-  fake.attachEvents(ctx.events)
-  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 0)
-
-  fake.setStatus('running')
-  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
-  assert.equal(fake.registrations.length, 1)
-  const record = fake.registrations[0]
-  assert.equal(record.definition.name, 'web_search')
-  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
-
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(fake.registrations.length, 1)
-  assert.equal(record.disposed, false)
-  dispose()
-})
-
-test('DSH 0.3 registry roots: route switches install and dispose without a when option', () => {
-  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
-  const ctx = createCtx()
-  const official = compiledOfficialDefinition()
-  const fake = createRegistryAgent({
-    id: 'session-switch',
-    model: 'gpt-example-large',
-    official: official.definition,
-  })
-  fake.attachEvents(ctx.events)
-  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
-  ctx.events.emit('agent/created', { agent: fake.agent })
-  assert.equal(fake.registrations.length, 1)
-  const record = fake.registrations[0]
-  assert.equal(record.argumentCount, 1)
-
-  fake.setRoute('cpa', 'claude-3')
-  ctx.events.emit('session/event', { id: fake.agent.id }, {
-    type: 'model/selection',
-    data: { provider: 'cpa', model: 'claude-3' },
-  })
-  assert.equal(record.disposed, true)
-  assert.equal(fake.registrations.length, 1)
-
-  fake.setRoute('cpa', 'deepseek-flash')
-  ctx.events.emit('session/event', { id: fake.agent.id }, {
-    type: 'model/selection',
-    data: { provider: 'cpa', model: 'deepseek-flash' },
-  })
-  assert.equal(fake.registrations.length, 2)
-  assert.equal(fake.registrations[1].argumentCount, 1)
+  assert.equal(activeSection(fake), undefined)
 })

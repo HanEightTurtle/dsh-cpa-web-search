@@ -45,12 +45,6 @@ export function defaultBackendForModel(model) {
 export const HEADER_NAMES = ['User-Agent', 'Originator']
 
 /**
- * Header names earlier builds exposed. Stored state may still carry them; a
- * reader drops them instead of rejecting the whole settings document.
- */
-export const LEGACY_HEADER_NAMES = Object.freeze(['X-Codex-Beta-Features'])
-
-/**
  * Fixed values for the alpha identity headers. They mirror the Codex parameter
  * snapshot bundled with official CPA (`codexDefaultUA` and
  * `codexDefaultOriginator`), so a DSH alpha search presents itself the same way
