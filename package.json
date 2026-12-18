@@ -1,6 +1,6 @@
 {
   "name": "dsh-cpa-web-search",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Replaces DSH web_search with CPA alpha search or DeepSeek official search, routed by provider and model, with no fallback.",
   "icon": "./assets/icon-180.png",
@@ -48,7 +48,7 @@
   },
   "peerDependencies": {
     "dsh-plugin-plain-session-id": ">=0.3.3",
-    "react": ">=18.2.0"
+    "react": ">=18.2.0 <20"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -59,6 +59,7 @@
     }
   },
   "engines": {
+    "dsh": "^0.2.2-rc.5 || ^0.3.0-rc.3",
     "node": ">=24.9.0"
   },
   "license": "MIT",

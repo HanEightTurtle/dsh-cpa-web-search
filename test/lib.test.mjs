@@ -148,6 +148,33 @@ test('withQueryBound rewrites only the advertised query range', () => {
   assert.deepEqual(withQueryBound({}, 5), {})
 })
 
+test('withQueryBound supports compiled JSON Schema parameters from defineTool', () => {
+  const official = {
+    name: 'web_search',
+    parameters: {
+      type: 'object',
+      properties: {
+        queries: {
+          type: 'array',
+          description: '1–10 search queries; their results are merged.',
+          items: { type: 'string' },
+        },
+      },
+      required: ['queries'],
+    },
+  }
+  const bounded = withQueryBound(official, 5)
+  assert.equal(
+    bounded.parameters.properties.queries.description,
+    '1–5 search queries; their results are merged.',
+  )
+  assert.equal(bounded.parameters.properties.queries.type, 'array')
+  assert.deepEqual(bounded.parameters.properties.queries.items, { type: 'string' })
+  assert.equal(bounded.parameters.type, 'object')
+  assert.deepEqual(bounded.parameters.required, ['queries'])
+  assert.deepEqual(withQueryBound(official, 10), {})
+})
+
 test('resolveConfig reads overrides and has no legacy route or mode fields', () => {
   assert.deepEqual(resolveConfig({}).overrides, {})
   assert.deepEqual(resolveConfig({
@@ -174,7 +201,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
   assert.equal('sessionIdMode' in config, false)
   assert.equal('forkLineagePath' in config, false)
   assert.equal('defaultHeaders' in config, false)
-  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.1.1')
+  assert.equal(config.messagesUserAgent, 'dsh-cpa-web-search/0.1.2')
   // Empty means the routed provider's own profile supplies the endpoint.
   assert.equal(config.baseURL, '')
   assert.equal(resolveConfig({ baseURL: '' }).baseURL, '')
@@ -187,7 +214,7 @@ test('resolveConfig reads overrides and has no legacy route or mode fields', () 
 
 test('resolveConfig rejects a messagesUserAgent carrying header-breaking characters', () => {
   assert.throws(
-    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.1.1\r\nX-Injected: 1' }),
+    () => resolveConfig({ messagesUserAgent: 'dsh-cpa-web-search/0.1.2\r\nX-Injected: 1' }),
     /messagesUserAgent is invalid/,
   )
   // The empty string stays valid: it suppresses the header.

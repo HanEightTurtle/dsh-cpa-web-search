@@ -4,6 +4,10 @@ node_modules/
 .DS_Store
 AGENTS.md
 
+# Session scratch and local maintenance
+/temp/
+/.local/
+
 # Credentials and local state must never be committed.
 .env
 .env.*

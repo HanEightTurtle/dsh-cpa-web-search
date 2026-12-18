@@ -91,6 +91,61 @@ function officialDefinition() {
   }
 }
 
+function compiledOfficialDefinition() {
+  const calls = []
+  return {
+    calls,
+    definition: {
+      name: 'web_search',
+      description: 'Search the web for current information. Returns an optional summary answer and a list of source URLs.',
+      host: 'independent',
+      parameters: {
+        type: 'object',
+        properties: {
+          queries: {
+            type: 'array',
+            description: '1–10 search queries; their results are merged.',
+            items: { type: 'string' },
+          },
+        },
+        required: ['queries'],
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            content: { type: 'string' },
+            sources: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  url: { type: 'string' },
+                  title: { type: 'string' },
+                  snippet: { type: 'string' },
+                  summary: { type: 'string' },
+                  publishedAt: { type: 'string' },
+                },
+                required: ['url'],
+              },
+            },
+            truncated: { type: 'boolean' },
+          },
+          required: ['sources', 'truncated'],
+        },
+        render: () => [{ type: 'text', text: 'official' }],
+      },
+      async execute(args, exec) {
+        calls.push({ args, exec })
+        return { sources: [{ url: 'https://official.example/a' }], truncated: false }
+      },
+      isConcurrencySafe: () => true,
+    },
+  }
+}
+
 function createAgent(options = {}) {
   const id = options.id ?? 'session-1'
   let provider = options.provider ?? 'cpa'
@@ -141,6 +196,89 @@ function createAgent(options = {}) {
     },
     setOfficial(next) {
       official = next
+    },
+  }
+}
+
+function createRegistryAgent(options = {}) {
+  const id = options.id ?? 'session-1'
+  let provider = options.provider ?? 'cpa'
+  let model = options.model ?? 'gpt-example-large'
+  let official = options.official
+  let ptcRoot = options.ptcRoot === true
+  const emitChange = options.emitChange === true
+  const status = { value: options.status ?? 'idle' }
+  const registrations = []
+  let notify
+  const agent = {
+    id,
+    get status() {
+      return status.value
+    },
+    get options() {
+      return { provider, model }
+    },
+    model: {
+      current: () => ({ provider, model }),
+    },
+    session: {
+      id,
+      requestContext: () => ({ provider, model }),
+    },
+  }
+  const tools = {
+    // DSH 0.3 registry-root markers (the old service has neither).
+    setRoot() {},
+    include() {},
+    get(name, scope) {
+      if (name !== 'web_search') return undefined
+      // A PTC root exposes only its program entry; official/registered
+      // definitions remain bindings inside it.
+      if (ptcRoot) return undefined
+      if (scope === agent) {
+        const own = registrations.find(record => !record.disposed)
+        if (own !== undefined) return own.definition
+      }
+      return official
+    },
+    getAll(scope) {
+      if (ptcRoot) return [{ name: 'run_code' }]
+      const list = []
+      if (official !== undefined) list.push({ name: 'web_search', parameters: official.parameters })
+      const own = scope === agent ? registrations.find(record => !record.disposed) : undefined
+      if (own !== undefined) list.push(own.definition)
+      return list
+    },
+    register(definition) {
+      if (arguments.length > 1) throw new Error('DSH 0.3 tools.register accepts one argument')
+      const record = { definition, disposed: false, argumentCount: arguments.length }
+      registrations.push(record)
+      if (emitChange) notify?.('tools/change')
+      return () => {
+        record.disposed = true
+        if (emitChange) notify?.('tools/change')
+      }
+    },
+  }
+  agent.ctx = { tools }
+  return {
+    agent,
+    registrations,
+    attachEvents(events) {
+      notify = name => events.emit(name)
+    },
+    setRoute(nextProvider, nextModel) {
+      provider = nextProvider
+      model = nextModel
+    },
+    setStatus(next) {
+      status.value = next
+    },
+    setOfficial(next) {
+      official = next
+    },
+    setPtcRoot(next) {
+      ptcRoot = next
     },
   }
 }
@@ -867,4 +1005,166 @@ test('each agent follows its own route and backend', () => {
     data: { provider: 'cpa', model: 'deepseek-flash' },
   })
   assert.equal(childB.registrations.length, 1)
+})
+
+test('DSH 0.3 registry roots: one-argument registration after delayed official readiness', async () => {
+  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const ctx = createCtx()
+  const official = compiledOfficialDefinition()
+  const fake = createRegistryAgent({
+    id: 'session-abc',
+    model: 'gpt-example-large',
+    official: undefined,
+    emitChange: true,
+  })
+  fake.attachEvents(ctx.events)
+  const fetches = []
+  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 0)
+
+  // DSH 0.3's tool-web publishes availability asynchronously during creation
+  // and its AgentToolRegistry changes emit no tools/change. The running
+  // transition syncs before the first step captures tools.
+  fake.setOfficial(official.definition)
+  fake.setStatus('running')
+  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
+  assert.equal(fake.registrations.length, 1)
+  const record = fake.registrations[0]
+  assert.equal(record.argumentCount, 1)
+  assert.notEqual(record.definition, official.definition)
+  assert.equal(record.definition.output, official.definition.output)
+  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
+  assert.equal(record.definition.host, 'independent')
+
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(record.disposed, false)
+
+  const value = await record.definition.execute({ queries: ['query'] }, {
+    agent: {
+      session: {
+        id: 'session-abc',
+        requestContext: () => ({ provider: 'cpa', model: 'gpt-example-large' }),
+      },
+    },
+    signal: new AbortController().signal,
+  })
+  assert.equal(value.sources[0].url, 'https://alpha.example/a')
+  assert.equal(fetches.length, 1)
+  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/alpha/search')
+  assert.equal(JSON.parse(fetches[0].init.body).id, 'abc')
+  assert.equal(official.calls.length, 0)
+  dispose()
+})
+
+test('DSH 0.3 PTC root: fallback keeps official web_search contract without a lookup loop', async () => {
+  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const ctx = createCtx()
+  const official = compiledOfficialDefinition()
+  const fake = createRegistryAgent({
+    id: 'session-ptc',
+    model: 'deepseek-flash',
+    ptcRoot: true,
+    official: official.definition,
+    emitChange: true,
+  })
+  fake.attachEvents(ctx.events)
+  const fetches = []
+  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch(fetches)))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 1)
+  const record = fake.registrations[0]
+  assert.equal(record.argumentCount, 1)
+  assert.equal(record.definition.name, 'web_search')
+  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
+  assert.equal(record.definition.output.render(undefined, {
+    sources: [{ url: 'https://fallback.example/a', title: 'Fallback', snippet: 'snippet' }],
+    truncated: false,
+  })[0].text.startsWith('External web content follows.'), true)
+  assert.equal(record.definition.presentCall({ queries: ['query'] }).kind, 'search')
+  assert.equal(record.definition.presentResult({ queries: ['query'] }, {
+    isError: false,
+    meta: { sources: [{ url: 'https://fallback.example/a' }], truncated: false },
+  }).card, 'web')
+
+  ctx.events.emit('tools/change')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(record.disposed, false)
+
+  const value = await record.definition.execute({ queries: ['query'] }, {
+    agent: {
+      session: {
+        id: 'session-ptc',
+        requestContext: () => ({ provider: 'cpa', model: 'deepseek-flash' }),
+      },
+    },
+    signal: new AbortController().signal,
+  })
+  assert.equal(value.sources[0].url, 'https://messages.example/a')
+  assert.equal(fetches.length, 1)
+  assert.equal(fetches[0].url, 'http://127.0.0.1:8317/v1/messages')
+  assert.equal(official.calls.length, 0)
+  dispose()
+})
+
+test('DSH 0.3 native root: fallback covers an Agent whose official web_search stays hidden', async () => {
+  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const ctx = createCtx()
+  const fake = createRegistryAgent({
+    id: 'session-hidden',
+    model: 'deepseek-flash',
+    official: undefined,
+    emitChange: true,
+  })
+  fake.attachEvents(ctx.events)
+  const dispose = applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 0)
+
+  fake.setStatus('running')
+  ctx.events.emit('agent/status', { agent: fake.agent, status: 'running' })
+  assert.equal(fake.registrations.length, 1)
+  const record = fake.registrations[0]
+  assert.equal(record.definition.name, 'web_search')
+  assert.equal(record.definition.parameters.properties.queries.description, '1–5 search queries; their results are merged.')
+
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(fake.registrations.length, 1)
+  assert.equal(record.disposed, false)
+  dispose()
+})
+
+test('DSH 0.3 registry roots: route switches install and dispose without a when option', () => {
+  const store = createStore({ enabled: true, overrides: NO_OVERRIDES })
+  const ctx = createCtx()
+  const official = compiledOfficialDefinition()
+  const fake = createRegistryAgent({
+    id: 'session-switch',
+    model: 'gpt-example-large',
+    official: official.definition,
+  })
+  fake.attachEvents(ctx.events)
+  applyWith(ctx, CONFIG, depsFor(store, routedFetch([])))
+  ctx.events.emit('agent/created', { agent: fake.agent })
+  assert.equal(fake.registrations.length, 1)
+  const record = fake.registrations[0]
+  assert.equal(record.argumentCount, 1)
+
+  fake.setRoute('cpa', 'claude-3')
+  ctx.events.emit('session/event', { id: fake.agent.id }, {
+    type: 'model/selection',
+    data: { provider: 'cpa', model: 'claude-3' },
+  })
+  assert.equal(record.disposed, true)
+  assert.equal(fake.registrations.length, 1)
+
+  fake.setRoute('cpa', 'deepseek-flash')
+  ctx.events.emit('session/event', { id: fake.agent.id }, {
+    type: 'model/selection',
+    data: { provider: 'cpa', model: 'deepseek-flash' },
+  })
+  assert.equal(fake.registrations.length, 2)
+  assert.equal(fake.registrations[1].argumentCount, 1)
 })
